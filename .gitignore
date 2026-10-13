@@ -1,9 +1,16 @@
 bin/
 obj/
+**/bin/
+**/obj/
 .keys/
 .vs/
 *.user
+.env
+.env.*
+!.env.example
 backups/
 tmp/
 node_modules/
 .DS_Store
+output/
+*.zip

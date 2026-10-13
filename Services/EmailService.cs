@@ -18,7 +18,7 @@ public sealed class EmailService(IOptions<EmailSettings> options, ILogger<EmailS
         if (!IsConfigured)
         {
             throw new InvalidOperationException(
-                "Dịch vụ gửi email chưa được cấu hình. Vui lòng cấu hình SenderEmail và SenderPassword (mật khẩu ứng dụng) trong appsettings.json."
+                "Dịch vụ gửi email chưa được cấu hình. Vui lòng đặt SMTP_EMAIL và SMTP_APP_PASSWORD trong file .env cục bộ."
             );
         }
 
@@ -100,7 +100,7 @@ public sealed class EmailService(IOptions<EmailSettings> options, ILogger<EmailS
         if (!IsConfigured)
         {
             throw new InvalidOperationException(
-                "Dịch vụ gửi email chưa được cấu hình. Vui lòng cấu hình SenderEmail và SenderPassword trong appsettings.json."
+                "Dịch vụ gửi email chưa được cấu hình. Vui lòng đặt SMTP_EMAIL và SMTP_APP_PASSWORD trong file .env cục bộ."
             );
         }
 

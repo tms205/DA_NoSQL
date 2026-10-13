@@ -1,10 +1,17 @@
 bin
 obj
 .keys
+.env
+.env.*
+!.env.example
+backups
 node_modules
 output
 tmp
 tools
+tests
 .git
 *.pdf
 *.docx
+*.pptx
+*.zip
