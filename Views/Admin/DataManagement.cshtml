@@ -1,0 +1,150 @@
+@model List<VietFilm.Services.BackupInfo>
+@{
+    ViewData["Title"] = "Quản lý dữ liệu & Sao lưu NoSQL";
+}
+
+<div class="admin-shell">
+  <partial name="_Nav" />
+  <section class="admin-content">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Dữ liệu NoSQL • MongoDB & Neo4j</p>
+        <h1>Quản lý dữ liệu & Sao lưu</h1>
+      </div>
+    </div>
+
+    <!-- THỐNG KÊ NHANH -->
+    <div class="stats" style="grid-template-columns:repeat(3,1fr);margin-bottom:28px">
+      <article>
+        <span>Tổng số phim (MongoDB)</span>
+        <strong>@ViewBag.MovieCount</strong>
+      </article>
+      <article>
+        <span>Tổng số đánh giá</span>
+        <strong>@ViewBag.ReviewCount</strong>
+      </article>
+      <article>
+        <span>Người dùng hệ thống</span>
+        <strong>@ViewBag.UserCount</strong>
+      </article>
+    </div>
+
+    <!-- KHU VỰC IMPORT / EXPORT -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:32px">
+      
+      <!-- EXPORT CARD -->
+      <div class="panel" style="display:flex;flex-direction:column;justify-content:space-between">
+        <div>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <span style="display:grid;place-items:center;width:34px;height:34px;border-radius:8px;background:rgba(230,57,70,0.15);color:var(--accent);font-size:18px">⭳</span>
+            <h2 style="margin:0;font-size:20px">Xuất dữ liệu (Export JSON)</h2>
+          </div>
+          <p style="color:var(--muted);font-size:14px;line-height:1.6;margin-bottom:18px">
+            Xuất toàn bộ danh sách phim từ MongoDB ra định dạng chuẩn <code>.json</code>. File này có thể dùng để lưu trữ ngoại tuyến hoặc nhập vào các hệ thống khác.
+          </p>
+        </div>
+        <div>
+          <a class="button" href="/admin/du-lieu/xuat-phim" style="display:inline-flex;align-items:center;gap:8px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            Tải về danh sách phim (JSON)
+          </a>
+        </div>
+      </div>
+
+      <!-- IMPORT CARD -->
+      <div class="panel" style="display:flex;flex-direction:column;justify-content:space-between">
+        <div>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <span style="display:grid;place-items:center;width:34px;height:34px;border-radius:8px;background:rgba(40,167,69,0.15);color:#28a745;font-size:18px">⭱</span>
+            <h2 style="margin:0;font-size:20px">Nhập dữ liệu (Import JSON)</h2>
+          </div>
+          <p style="color:var(--muted);font-size:14px;line-height:1.6;margin-bottom:14px">
+            Tải file <code>.json</code> chứa danh sách phim hoặc file sao lưu lên hệ thống. Tự động chuẩn hóa Trailer YouTube, lưu vào MongoDB và đồng bộ sang đồ thị Neo4j.
+          </p>
+        </div>
+        <form action="/admin/du-lieu/nhap-phim" method="post" enctype="multipart/form-data" style="display:flex;gap:10px;align-items:center">
+          @Html.AntiForgeryToken()
+          <input type="file" name="jsonFile" accept=".json,application/json" required style="font-size:13px;padding:8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;flex:1" />
+          <button class="button" style="white-space:nowrap;background:#28a745">Nhập phim</button>
+        </form>
+      </div>
+
+    </div>
+
+    <!-- KHU VỰC BACKUP & RESTORE -->
+    <div class="section-heading" style="margin-top:10px">
+      <div>
+        <h2 style="font-size:22px;margin:0">Bản sao lưu CSDL (Backup Snapshots)</h2>
+        <p style="color:var(--muted);font-size:13px;margin:4px 0 0">Tạo bản chụp sao lưu toàn bộ dữ liệu hoặc khôi phục lại khi cần kiểm thử.</p>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center">
+        <form action="/admin/du-lieu/nhap-phim" method="post" enctype="multipart/form-data" style="margin:0;display:inline-flex;align-items:center">
+          @Html.AntiForgeryToken()
+          <label class="button secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px" title="Tải file .json sao lưu từ máy tính để khôi phục">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+            Khôi phục từ file tải lên
+            <input type="file" name="jsonFile" accept=".json,application/json" required onchange="if(confirm('Khôi phục dữ liệu từ tệp sao lưu này? Dữ liệu hiện tại sẽ được cập nhật.')) this.form.submit()" style="display:none" />
+          </label>
+        </form>
+        <form action="/admin/du-lieu/sao-luu" method="post" style="margin:0">
+          @Html.AntiForgeryToken()
+          <button class="button" style="display:inline-flex;align-items:center;gap:8px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+            + Tạo bản sao lưu mới
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Tên file sao lưu</th>
+            <th>Thời gian tạo</th>
+            <th>Kích thước</th>
+            <th>Số phim</th>
+            <th>Thao tác</th>
+          </tr>
+        </thead>
+        <tbody>
+          @if (Model.Count == 0)
+          {
+            <tr>
+              <td colspan="5" style="text-align:center;padding:32px;color:var(--muted)">
+                Chưa có bản sao lưu nào. Hãy bấm nút <strong>"+ Tạo bản sao lưu mới"</strong> để lưu trạng thái CSDL.
+              </td>
+            </tr>
+          }
+          else
+          {
+            @foreach (var b in Model)
+            {
+              <tr>
+                <td>
+                  <strong style="color:var(--text);font-family:monospace;font-size:13px">@b.FileName</strong>
+                </td>
+                <td>@b.CreatedAt.ToString("dd/MM/yyyy HH:mm:ss")</td>
+                <td>@((b.FileSizeBytes / 1024.0).ToString("0.0")) KB</td>
+                <td><span class="badge approved">@b.MovieCount phim</span></td>
+                <td>
+                  <div class="row-actions" style="display:flex;gap:12px;align-items:center">
+                    <a href="/admin/du-lieu/tai-ve/@b.FileName" style="color:var(--accent);font-size:13px;font-weight:600">
+                      Tải file
+                    </a>
+                    <form action="/admin/du-lieu/khoi-phuc" method="post" onsubmit="return confirm('Bạn có chắc chắn muốn khôi phục CSDL từ bản sao lưu này? Dữ liệu hiện tại sẽ được thay thế bằng bản sao lưu.')" style="margin:0">
+                      @Html.AntiForgeryToken()
+                      <input type="hidden" name="fileName" value="@b.FileName" />
+                      <button class="link-button danger" style="font-size:13px;font-weight:600">Khôi phục</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    </div>
+
+  </section>
+</div>

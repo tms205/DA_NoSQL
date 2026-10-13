@@ -1,0 +1,174 @@
+@model (Movie? Movie, MovieInput Input)
+@{
+    ViewData["Title"] = Model.Movie is null ? "Thêm phim" : "Sửa phim";
+    var action = Model.Movie is null ? "/admin/phim" : $"/admin/phim/{Model.Movie.Id}";
+}
+
+<div class="admin-shell">
+    <partial name="_Nav" />
+    <section class="admin-content">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Biên tập nội dung</p>
+                <h1>@(Model.Movie is null ? "Thêm phim mới" : "Sửa phim")</h1>
+            </div>
+        </div>
+
+        <form class="panel form-grid" method="post" action="@action" enctype="multipart/form-data">
+            @Html.AntiForgeryToken()
+            @if (!ViewData.ModelState.IsValid)
+            {
+                <div asp-validation-summary="All" class="form-error wide" style="margin-bottom: 20px;"></div>
+            }
+
+            <label class="wide">
+                Tên phim
+                <input name="Title" value="@Model.Input.Title" required />
+            </label>
+
+            <label>
+                Năm phát hành
+                <input type="number" min="1950" max="2100" name="ReleaseYear" value="@Model.Input.ReleaseYear" required />
+            </label>
+
+            <label>
+                Thời lượng (phút)
+                <input type="number" min="1" name="RuntimeMinutes" value="@Model.Input.RuntimeMinutes" />
+            </label>
+
+            <label>
+                Loại
+                <select name="Type">
+                    <option value="movie" selected="@(Model.Input.Type == "movie")">Phim lẻ</option>
+                    <option value="series" selected="@(Model.Input.Type == "series")">Phim bộ</option>
+                </select>
+            </label>
+
+            <label>
+                Đạo diễn
+                <input name="Director" value="@Model.Input.Director" required />
+            </label>
+
+            <label class="wide">
+                Thể loại (phân cách bằng dấu phẩy)
+                <input name="Genres" value="@Model.Input.Genres" required />
+            </label>
+
+            <label class="wide">
+                Diễn viên (phân cách bằng dấu phẩy)
+                <input name="Cast" value="@Model.Input.Cast" />
+            </label>
+
+            <label class="wide">
+                Tóm tắt
+                <textarea name="Summary" rows="7" required>@Model.Input.Summary</textarea>
+            </label>
+
+            <!-- Ảnh Poster (Dọc) -->
+            <div class="wide" style="border: 1px solid var(--line); border-radius: 12px; padding: 18px; background: rgba(255,255,255,0.02); margin: 10px 0;">
+                <label style="font-weight: 700; font-size: 15px; margin-bottom: 8px; color: var(--text);">
+                    🖼️ Ảnh Poster (Khung hình dọc)
+                </label>
+                <div style="display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap;">
+                    <div style="flex: 1; min-width: 260px;">
+                        <label style="margin-bottom: 12px;">
+                            <span style="font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px;">📁 Chọn tệp ảnh từ máy tính (.jpg, .png, .webp):</span>
+                            <input type="file" name="posterFile" id="posterFileInput" accept="image/*" style="background: #171c27; border: 1px dashed var(--line); padding: 8px 12px; cursor: pointer;" />
+                        </label>
+                        <label>
+                            <span style="font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px;">🔗 Hoặc nhập đường dẫn / URL ảnh:</span>
+                            <input type="text" name="PosterUrl" id="posterUrlInput" value="@Model.Input.PosterUrl" placeholder="Ví dụ: /media/poster/mua-do.jpg hoặc URL ảnh" />
+                        </label>
+                    </div>
+                    <div style="display: flex; flex-direction: column; align-items: center; gap: 6px;">
+                        <div id="posterPreviewContainer" style="width: 110px; height: 160px; border-radius: 10px; border: 1px solid var(--line); overflow: hidden; background: #0c0f16; display: flex; align-items: center; justify-content: center; text-align: center;">
+                            <img id="posterPreview" src="@(string.IsNullOrWhiteSpace(Model.Input.PosterUrl) ? "" : Model.Input.PosterUrl)" alt="Poster Preview" style="width: 100%; height: 100%; object-fit: cover; @(string.IsNullOrWhiteSpace(Model.Input.PosterUrl) ? "display:none;" : "")" onerror="this.style.display='none'; document.getElementById('posterPlaceholder').style.display='block';" />
+                            <span id="posterPlaceholder" style="color: var(--muted); font-size: 12px; padding: 10px; @(!string.IsNullOrWhiteSpace(Model.Input.PosterUrl) ? "display:none;" : "")">Chưa có ảnh poster</span>
+                        </div>
+                        <span style="font-size: 11px; color: var(--muted);">Xem trước poster</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Ảnh Banner (Ngang / Backdrop) -->
+            <div class="wide" style="border: 1px solid var(--line); border-radius: 12px; padding: 18px; background: rgba(255,255,255,0.02); margin: 10px 0;">
+                <label style="font-weight: 700; font-size: 15px; margin-bottom: 8px; color: var(--text);">
+                    🎬 Ảnh Banner (Khung hình ngang / Backdrop)
+                </label>
+                <div style="display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap;">
+                    <div style="flex: 1; min-width: 260px;">
+                        <label style="margin-bottom: 12px;">
+                            <span style="font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px;">📁 Chọn tệp ảnh từ máy tính (.jpg, .png, .webp):</span>
+                            <input type="file" name="bannerFile" id="bannerFileInput" accept="image/*" style="background: #171c27; border: 1px dashed var(--line); padding: 8px 12px; cursor: pointer;" />
+                        </label>
+                        <label>
+                            <span style="font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px;">🔗 Hoặc nhập đường dẫn / URL ảnh:</span>
+                            <input type="text" name="BannerUrl" id="bannerUrlInput" value="@Model.Input.BannerUrl" placeholder="Ví dụ: /media/banner/mua-do.jpg hoặc URL ảnh" />
+                        </label>
+                    </div>
+                    <div style="display: flex; flex-direction: column; align-items: center; gap: 6px;">
+                        <div id="bannerPreviewContainer" style="width: 220px; height: 124px; border-radius: 10px; border: 1px solid var(--line); overflow: hidden; background: #0c0f16; display: flex; align-items: center; justify-content: center; text-align: center;">
+                            <img id="bannerPreview" src="@(string.IsNullOrWhiteSpace(Model.Input.BannerUrl) ? "" : Model.Input.BannerUrl)" alt="Banner Preview" style="width: 100%; height: 100%; object-fit: cover; @(string.IsNullOrWhiteSpace(Model.Input.BannerUrl) ? "display:none;" : "")" onerror="this.style.display='none'; document.getElementById('bannerPlaceholder').style.display='block';" />
+                            <span id="bannerPlaceholder" style="color: var(--muted); font-size: 12px; padding: 10px; @(!string.IsNullOrWhiteSpace(Model.Input.BannerUrl) ? "display:none;" : "")">Chưa có ảnh banner</span>
+                        </div>
+                        <span style="font-size: 11px; color: var(--muted);">Xem trước banner</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Trailer URL -->
+            <label class="wide">
+                Trailer URL (YouTube)
+                <input type="text" name="TrailerUrl" value="@Model.Input.TrailerUrl" placeholder="Ví dụ: https://www.youtube.com/watch?v=..." />
+            </label>
+
+            <label class="check">
+                <input type="checkbox" name="Published" value="true" checked="@Model.Input.Published" />
+                Công khai trên trang web
+            </label>
+
+            <div class="wide actions">
+                <button class="button">Lưu phim</button>
+                <a class="button secondary" href="/admin/phim">Hủy</a>
+            </div>
+        </form>
+    </section>
+</div>
+
+<script>
+    function bindPreview(fileId, urlId, imgId, placeholderId) {
+        var fileEl = document.getElementById(fileId);
+        var urlEl = document.getElementById(urlId);
+        var imgEl = document.getElementById(imgId);
+        var phEl = document.getElementById(placeholderId);
+
+        if (fileEl) {
+            fileEl.addEventListener('change', function (e) {
+                var file = e.target.files && e.target.files[0];
+                if (file) {
+                    var reader = new FileReader();
+                    reader.onload = function (evt) {
+                        imgEl.src = evt.target.result;
+                        imgEl.style.display = 'block';
+                        if (phEl) phEl.style.display = 'none';
+                    };
+                    reader.readAsDataURL(file);
+                }
+            });
+        }
+
+        if (urlEl) {
+            urlEl.addEventListener('input', function () {
+                var val = this.value.trim();
+                if (val) {
+                    imgEl.src = val;
+                    imgEl.style.display = 'block';
+                    if (phEl) phEl.style.display = 'none';
+                }
+            });
+        }
+    }
+
+    bindPreview('posterFileInput', 'posterUrlInput', 'posterPreview', 'posterPlaceholder');
+    bindPreview('bannerFileInput', 'bannerUrlInput', 'bannerPreview', 'bannerPlaceholder');
+</script>

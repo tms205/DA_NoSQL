@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>@ViewData["Title"] | VietFilm</title>
+  <link rel="icon" href="/media/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/css/app.css" asp-append-version="true" />
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/"><span>V</span>VietFilm</a>
+    <nav class="desktop-nav">
+      <a href="/">Trang chủ</a><a href="/phim">Kho phim</a>
+      @if (User.IsInRole("admin")) { <a href="/admin">Quản trị</a> }
+    </nav>
+    <div class="header-actions">
+      <form class="quick-search" action="/phim" method="get"><input name="q" placeholder="Tìm phim, diễn viên..." /><button aria-label="Tìm kiếm">⌕</button></form>
+      @if (User.Identity?.IsAuthenticated == true)
+      {
+        <a href="/tai-khoan">@User.Identity.Name</a>
+        <form action="/dang-xuat" method="post">@Html.AntiForgeryToken()<button class="link-button">Đăng xuất</button></form>
+      }
+      else { <a href="/dang-nhap">Đăng nhập</a><a class="button small" href="/dang-ky">Đăng ký</a> }
+    </div>
+    <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Mở menu">☰</button>
+    <nav class="mobile-menu" id="mobile-menu" aria-hidden="true">
+      <a href="/">Trang chủ</a><a href="/phim">Kho phim</a>
+      @if (User.IsInRole("admin")) { <a href="/admin">Quản trị</a> }
+      @if (User.Identity?.IsAuthenticated == true)
+      {
+        <a href="/tai-khoan">Tài khoản của tôi</a>
+        <form action="/dang-xuat" method="post">@Html.AntiForgeryToken()<button class="link-button">Đăng xuất</button></form>
+      }
+      else { <a href="/dang-nhap">Đăng nhập</a><a href="/dang-ky">Đăng ký</a> }
+      <form class="mobile-search" action="/phim" method="get"><input name="q" placeholder="Tìm phim, diễn viên..." /><button aria-label="Tìm kiếm">Tìm</button></form>
+    </nav>
+  </header>
+  <main>
+    @if (TempData["FlashMessage"] is string flash)
+    {
+      <div class="flash @(TempData["FlashType"] ?? "success")">@flash</div>
+    }
+    @RenderBody()
+  </main>
+  <footer><div><strong>VietFilm</strong><p>Không gian khám phá, đánh giá và gìn giữ phim truyện Việt Nam.</p></div><div><a href="/phim">Kho phim</a><a href="/admin">Quản trị viên</a><a href="/health">Trạng thái hệ thống</a></div><small>Đồ án Dữ liệu NoSQL 2026 · ASP.NET Core MVC</small></footer>
+  <script src="/js/app.js" asp-append-version="true"></script>
+  @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

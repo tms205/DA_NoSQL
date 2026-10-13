@@ -1,0 +1,202 @@
+@{
+    ViewData["Title"] = "Giám sát & Thống kê NoSQL";
+    var cassandraLogs = ViewBag.CassandraLogs as List<VietFilm.Models.EnrichedActivityLog> ?? [];
+    var redisLeaderboard = ViewBag.RedisLeaderboard as List<(string Movie, double Score)> ?? [];
+}
+
+<div class="admin-shell">
+  <partial name="_Nav" />
+  <section class="admin-content">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Polyglot Persistence • 4 CSDL NoSQL</p>
+        <h1>Giám sát & Thống kê NoSQL</h1>
+      </div>
+      <form action="/admin/he-thong/xoa-cache" method="post" style="margin:0" onsubmit="return confirm('Bạn có chắc chắn muốn làm sạch toàn bộ bộ nhớ đệm Redis? Trình duyệt sẽ tải lại dữ liệu mới từ MongoDB.')">
+        @Html.AntiForgeryToken()
+        <button class="button secondary" style="display:inline-flex;align-items:center;gap:8px" title="Xóa toàn bộ cache trang chủ và session tạm trong Redis">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+          Làm sạch Redis Cache (Flush)
+        </button>
+      </form>
+    </div>
+
+    <!-- 4 HỘP TÌNH TRẠNG 4 CƠ SỞ DỮ LIỆU -->
+    <div class="stats" style="grid-template-columns:repeat(4,1fr);margin-bottom:32px">
+      
+      <!-- MONGODB -->
+      <article style="border-top:3px solid #13aa52">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span style="font-weight:700;color:#13aa52;font-size:12px;text-transform:uppercase">MongoDB (Document)</span>
+          <span class="badge approved" style="font-size:11px">Online</span>
+        </div>
+        <strong style="font-size:26px">@ViewBag.MongoMovies <span style="font-size:14px;color:var(--muted);font-weight:400">phim</span></strong>
+        <span style="font-size:12px;color:var(--muted);display:block;margin-top:4px">
+          @ViewBag.MongoUsers Users • @ViewBag.MongoReviews Reviews
+        </span>
+      </article>
+
+      <!-- REDIS -->
+      <article style="border-top:3px solid #e63946">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span style="font-weight:700;color:#e63946;font-size:12px;text-transform:uppercase">Redis (In-Memory)</span>
+          <span class="badge approved" style="font-size:11px">Online</span>
+        </div>
+        <strong style="font-size:26px">@ViewBag.RedisKeys <span style="font-size:14px;color:var(--muted);font-weight:400">keys</span></strong>
+        <span style="font-size:12px;color:var(--muted);display:block;margin-top:4px">
+          RAM dùng: <strong>@ViewBag.RedisMem</strong> • ZSET Leaderboard
+        </span>
+      </article>
+
+      <!-- CASSANDRA -->
+      <article style="border-top:3px solid #3080c0">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span style="font-weight:700;color:#3080c0;font-size:12px;text-transform:uppercase">Cassandra (Column)</span>
+          <span class="badge approved" style="font-size:11px">Online</span>
+        </div>
+        <strong style="font-size:26px">Time-Series</strong>
+        <span style="font-size:12px;color:var(--muted);display:block;margin-top:4px">
+          Big Data Activity Logs & View Stats
+        </span>
+      </article>
+
+      <!-- NEO4J -->
+      <article style="border-top:3px solid #008cc1">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span style="font-weight:700;color:#008cc1;font-size:12px;text-transform:uppercase">Neo4j (Graph)</span>
+          <span class="badge approved" style="font-size:11px">Online</span>
+        </div>
+        <strong style="font-size:26px">@ViewBag.GraphNodes <span style="font-size:14px;color:var(--muted);font-weight:400">nodes</span></strong>
+        <span style="font-size:12px;color:var(--muted);display:block;margin-top:4px">
+          @ViewBag.GraphRels Relationships (Edges)
+        </span>
+      </article>
+
+    </div>
+
+    <!-- 2 KHỐI CHI TIẾT: CASSANDRA LOGS & REDIS LEADERBOARD -->
+    <div style="display:grid;grid-template-columns:1.8fr 1.2fr;gap:26px;align-items:start">
+      
+      <!-- CỘT TRÁI: NHẬT KÝ HOẠT ĐỘNG CASSANDRA (BIG DATA LOGS) -->
+      <div>
+        <div class="section-heading" style="margin-bottom:14px">
+          <div>
+            <h2 style="font-size:20px;margin:0">Nhật ký hoạt động thời gian thực (Cassandra Logs)</h2>
+            <p style="color:var(--muted);font-size:13px;margin:3px 0 0">Truy vấn trực tiếp từ bảng <code>vietfilm.activity_by_month</code> (Clustering Key theo thời gian giảm dần).</p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Thời gian</th>
+                <th>Hành động</th>
+                <th>Người thực hiện</th>
+                <th>Phim / Chi tiết</th>
+              </tr>
+            </thead>
+            <tbody>
+              @if (cassandraLogs.Count == 0)
+              {
+                <tr>
+                  <td colspan="4" style="text-align:center;padding:24px;color:var(--muted)">
+                    Chưa có hoạt động nào được ghi nhận trong tháng này.
+                  </td>
+                </tr>
+              }
+              else
+              {
+                @foreach (var log in cassandraLogs)
+                {
+                  <tr>
+                    <td style="font-size:12px;white-space:nowrap;color:var(--muted)">
+                      @log.EventTime.ToString("dd/MM/yyyy HH:mm:ss")
+                    </td>
+                    <td>
+                      <span class="badge @(log.Action == "VIEW_MOVIE" ? "approved" : log.Action == "LOGIN" ? "pending" : "hidden")" style="font-family:monospace;font-size:11px">
+                        @log.Action
+                      </span>
+                    </td>
+                    <td style="font-size:12px;color:var(--text);font-weight:500">
+                      @log.UserName
+                    </td>
+                    <td style="font-size:12px;color:var(--text);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                      @if (!string.IsNullOrWhiteSpace(log.MovieTitle))
+                      {
+                        <span style="font-weight:600;color:var(--gold)">🎬 @log.MovieTitle</span>
+                      }
+                      else if (!string.IsNullOrWhiteSpace(log.Details) && log.Details != "{}")
+                      {
+                        <span style="color:var(--muted)">@log.Details</span>
+                      }
+                      else
+                      {
+                        <span style="color:var(--muted)">—</span>
+                      }
+                    </td>
+                  </tr>
+                }
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- CỘT PHẢI: TOP PHIM THỜI GIAN THỰC (REDIS ZSET LEADERBOARD) -->
+      <div>
+        <div class="section-heading" style="margin-bottom:14px">
+          <div>
+            <h2 style="font-size:20px;margin:0">Bảng xếp hạng xem nhiều (Redis ZSET)</h2>
+            <p style="color:var(--muted);font-size:13px;margin:3px 0 0">Đọc từ key <code>leaderboard:movies</code> trong RAM Redis.</p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:50px">Top</th>
+                <th>Tên phim</th>
+                <th style="text-align:right">Điểm / Lượt xem</th>
+              </tr>
+            </thead>
+            <tbody>
+              @if (redisLeaderboard.Count == 0)
+              {
+                <tr>
+                  <td colspan="3" style="text-align:center;padding:24px;color:var(--muted)">
+                    Chưa có dữ liệu xếp hạng trong Redis.
+                  </td>
+                </tr>
+              }
+              else
+              {
+                var rank = 1;
+                @foreach (var item in redisLeaderboard)
+                {
+                  <tr>
+                    <td>
+                      <span style="display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:@(rank == 1 ? "var(--gold)" : rank == 2 ? "#c0c0c0" : rank == 3 ? "#cd7f32" : "var(--panel2)");color:#000;font-weight:800;font-size:12px">
+                        @rank
+                      </span>
+                    </td>
+                    <td>
+                      <strong style="font-size:14px">@item.Movie</strong>
+                    </td>
+                    <td style="text-align:right;font-family:monospace;font-weight:700;color:var(--gold)">
+                      ★ @item.Score
+                    </td>
+                  </tr>
+                  rank++;
+                }
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+
+  </section>
+</div>

@@ -1,0 +1,91 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_HTTP_PORTS: 3000
+      ASPNETCORE_ENVIRONMENT: Production
+      DataProtection__KeyPath: /var/vietfilm/keys
+      Databases__MongoConnection: mongodb://mongodb:27017
+      Databases__MongoDatabase: vietfilm
+      Databases__RedisConnection: redis:6379
+      Databases__CassandraContactPoints__0: cassandra
+      Databases__CassandraDataCenter: datacenter1
+      Databases__CassandraKeyspace: vietfilm
+      Databases__Neo4jUri: bolt://neo4j:7687
+      Databases__Neo4jUser: ${NEO4J_USER:-neo4j}
+      Databases__Neo4jPassword: ${NEO4J_PASSWORD:-change-me-neo4j}
+      Databases__AdminEmail: ${ADMIN_EMAIL:-admin@vietfilm.vn}
+      Databases__AdminPassword: ${ADMIN_PASSWORD:-Admin@123}
+    ports:
+      - "3000:3000"
+    volumes:
+      - data_protection:/var/vietfilm/keys
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      cassandra:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mongodb:
+    image: mongo:7
+    ports:
+      - "27017:27017"
+      - "27018:27017"
+    volumes: ["mongo_data:/data/db"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports: ["6379:6379"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  cassandra:
+    image: cassandra:5
+    ports: ["9042:9042"]
+    environment:
+      CASSANDRA_CLUSTER_NAME: VietFilmCluster
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 100M
+    volumes: ["cassandra_data:/var/lib/cassandra"]
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'DESCRIBE CLUSTER' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+
+  neo4j:
+    image: neo4j:5-community
+    ports: ["7474:7474", "7687:7687"]
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-change-me-neo4j}
+      NEO4J_PLUGINS: "[]"
+    volumes: ["neo4j_data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u ${NEO4J_USER:-neo4j} -p ${NEO4J_PASSWORD:-change-me-neo4j} 'RETURN 1' >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  data_protection:
+  mongo_data:
+  redis_data:
+  cassandra_data:
+  neo4j_data:

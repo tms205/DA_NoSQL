@@ -1,0 +1,9 @@
+@model Movie
+@{
+  var poster = string.IsNullOrWhiteSpace(Model.PosterUrl) ? $"/media/poster/{Model.Slug}.svg" : Model.PosterUrl;
+  var genres = Model.Genres?.Count > 0 ? string.Join(" · ", Model.Genres) : "Đang cập nhật";
+}
+<article class="movie-card">
+  <a class="poster-wrap" href="/phim/@Model.Slug"><img src="@poster" data-fallback="/media/poster/@(Model.Slug).svg" alt="Poster @Model.Title" loading="lazy" /><span class="rating">★ @Model.AverageRating.ToString("0.0")</span></a>
+  <div class="movie-card-body"><h3><a href="/phim/@Model.Slug">@Model.Title</a></h3><p>@Model.ReleaseYear · @genres</p></div>
+</article>

@@ -1,0 +1,29 @@
+@model LoginInput
+@{
+    ViewData["Title"] = "Đăng nhập";
+}
+
+<section class="auth-shell">
+  <form class="auth-card" action="/dang-nhap" method="post">
+    @Html.AntiForgeryToken()
+    <p class="eyebrow">Chào mừng trở lại</p>
+    <h1>Đăng nhập</h1>
+    <div asp-validation-summary="ModelOnly" class="form-error"></div>
+
+    <label>
+      Tên đăng nhập hoặc email
+      <input asp-for="Identity" autocomplete="username" />
+    </label>
+    <span asp-validation-for="Identity" class="danger"></span>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px">
+      <label style="margin:0">Mật khẩu</label>
+      <a href="/quen-mat-khau" style="font-size:13px;color:var(--accent)">Quên mật khẩu?</a>
+    </div>
+    <input asp-for="Password" type="password" autocomplete="current-password" style="margin-top:5px" />
+    <span asp-validation-for="Password" class="danger"></span>
+
+    <button class="button" style="margin-top:16px">Đăng nhập</button>
+    <p>Chưa có tài khoản? <a href="/dang-ky">Đăng ký ngay</a></p>
+  </form>
+</section>

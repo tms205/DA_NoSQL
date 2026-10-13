@@ -1,0 +1,15 @@
+@model MovieListViewModel
+@{ ViewData["Title"] = "Kho phim Việt"; }
+<section class="page-head"><p class="eyebrow">Điện ảnh Việt Nam</p><h1>Kho phim</h1><p>Tìm theo tên phim, đạo diễn, diễn viên và lọc theo thể loại hoặc năm phát hành.</p></section>
+<section class="section compact">
+  <form class="filters" action="/phim" method="get">
+    <input name="q" value="@Model.Query" placeholder="Tên phim, đạo diễn, diễn viên" />
+    <select name="genre"><option value="">Mọi thể loại</option>@foreach (var genre in Model.Genres) { <option value="@genre" selected="@(genre == Model.Genre)">@genre</option> }</select>
+    <input type="number" name="year" value="@Model.Year" placeholder="Năm" min="1950" max="2100" />
+    <select name="sort"><option value="newest" selected="@(Model.Sort == "newest")">Mới nhất</option><option value="rating" selected="@(Model.Sort == "rating")">Điểm cao</option><option value="views" selected="@(Model.Sort == "views")">Xem nhiều</option></select>
+    <button class="button">Lọc phim</button>
+  </form>
+  <p class="result-count">@Model.Total kết quả</p>
+  <div class="movie-grid">@foreach (var movie in Model.Items) { <partial name="_MovieCard" model="movie" /> }</div>
+  @if (Model.Pages > 1) { <nav class="pagination">@for (var i=1;i<=Model.Pages;i++) { <a class="@(i==Model.Page?"active":"")" href="/phim?q=@Uri.EscapeDataString(Model.Query)&genre=@Uri.EscapeDataString(Model.Genre)&year=@Model.Year&sort=@Model.Sort&page=@i">@i</a> }</nav> }
+</section>

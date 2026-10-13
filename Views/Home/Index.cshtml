@@ -1,0 +1,14 @@
+@model HomeViewModel
+@{ ViewData["Title"] = "Phim Việt hay"; var hero = Model.Featured.FirstOrDefault(); }
+@if (hero is not null)
+{
+  var banner = string.IsNullOrWhiteSpace(hero.BannerUrl) ? $"/media/banner/{hero.Slug}.svg" : hero.BannerUrl;
+  <section class="hero" style="background-image:linear-gradient(90deg,rgba(8,10,15,.98) 0%,rgba(8,10,15,.78) 43%,rgba(8,10,15,.12) 100%),url('@banner')">
+    <div><p class="eyebrow">@(hero.Genres.Count > 0 ? string.Join(" · ", hero.Genres) : "Điện ảnh Việt Nam")</p><h1>@hero.Title</h1><p>@hero.Summary</p><div class="meta"><span>★ @hero.AverageRating.ToString("0.0")</span><span>@hero.ReleaseYear</span><span>@hero.RuntimeMinutes phút</span></div><a class="button" href="/phim/@hero.Slug">Xem chi tiết</a></div>
+  </section>
+}
+<section class="section"><div class="section-heading"><div><p class="eyebrow">Vừa cập nhật</p><h2>Phim mới trên VietFilm</h2></div><a href="/phim">Xem tất cả →</a></div><div class="movie-grid home-grid">@foreach (var movie in Model.Latest) { <partial name="_MovieCard" model="movie" /> }</div></section>
+@if (Model.Recommended.Count > 0)
+{
+  <section class="section muted"><div class="section-heading"><div><p class="eyebrow">Dành cho bạn</p><h2>Gợi ý theo sở thích</h2></div></div><div class="movie-grid home-grid">@foreach (var movie in Model.Recommended) { <partial name="_MovieCard" model="movie" /> }</div></section>
+}

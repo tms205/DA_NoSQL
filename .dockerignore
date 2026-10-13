@@ -1,0 +1,10 @@
+bin
+obj
+.keys
+node_modules
+output
+tmp
+tools
+.git
+*.pdf
+*.docx

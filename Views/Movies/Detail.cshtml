@@ -1,0 +1,118 @@
+@using VietFilm.Utilities
+@model MovieDetailViewModel
+@{
+  ViewData["Title"] = Model.Movie.Title;
+  var movie = Model.Movie;
+  var poster = string.IsNullOrWhiteSpace(movie.PosterUrl) ? $"/media/poster/{movie.Slug}.svg" : movie.PosterUrl;
+  var banner = string.IsNullOrWhiteSpace(movie.BannerUrl) ? $"/media/banner/{movie.Slug}.svg" : movie.BannerUrl;
+  var trailerId = YouTubeHelper.GetVideoId(movie.TrailerUrl);
+  var trailerEmbedUrl = trailerId is null ? null : $"https://www.youtube.com/embed/{trailerId}?rel=0";
+}
+
+<section class="detail-hero" style="background-image:linear-gradient(90deg,rgba(8,10,15,.95),rgba(8,10,15,.7)),url('@banner')">
+  <img class="detail-poster" src="@poster" data-fallback="/media/poster/@(movie.Slug).svg" alt="Poster @movie.Title" />
+  <div>
+    <p class="eyebrow">@(movie.Genres.Count > 0 ? string.Join(" · ", movie.Genres) : "Điện ảnh Việt Nam")</p>
+    <h1>@movie.Title</h1>
+    <div class="meta"><span>★ @movie.AverageRating.ToString("0.0") (@movie.ReviewCount đánh giá)</span><span>@movie.ReleaseYear</span><span>@movie.RuntimeMinutes phút</span><span>@movie.ViewCount lượt xem</span></div>
+    <p>@movie.Summary</p>
+    <p><strong>Đạo diễn:</strong> @movie.Director</p>
+    <p><strong>Diễn viên:</strong> @(movie.Cast.Count > 0 ? string.Join(", ", movie.Cast.Select(x => x.Name)) : "Đang cập nhật")</p>
+    <div class="actions">
+      @if (trailerEmbedUrl is not null) { <a class="button" href="#trailer">▶ Xem trailer</a> }
+      else if (!string.IsNullOrWhiteSpace(movie.TrailerUrl)) { <a class="button" href="@movie.TrailerUrl" target="_blank" rel="noreferrer">Xem trailer</a> }
+      @if (User.Identity?.IsAuthenticated == true)
+      {
+        <form action="/phim/@movie.Id/yeu-thich" method="post">@Html.AntiForgeryToken()<button class="button secondary">@(Model.IsFavorite ? "Bỏ yêu thích" : "♡ Yêu thích")</button></form>
+      }
+    </div>
+  </div>
+</section>
+
+@if (trailerEmbedUrl is not null)
+{
+  <section class="trailer-theater-stage" id="trailer">
+    <div class="theater-inner">
+      <div class="theater-header">
+        <div class="theater-title-block">
+          <span class="theater-badge">🎬 CHẾ ĐỘ RẠP CHIẾU • YOUTUBE THEATER MODE</span>
+          <h2>Trailer chính thức: @movie.Title</h2>
+        </div>
+        <a class="theater-yt-btn" href="@movie.TrailerUrl" target="_blank" rel="noreferrer">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>
+          Mở trên YouTube ↗
+        </a>
+      </div>
+      <div class="theater-player-frame">
+        <iframe src="@trailerEmbedUrl" title="Trailer @movie.Title" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+      </div>
+    </div>
+  </section>
+}
+
+<section class="section review-layout">
+  <div>
+    <div class="section-heading"><div><p class="eyebrow">Cộng đồng</p><h2>Đánh giá phim</h2></div></div>
+    @if (Model.Reviews.Count == 0) { <p class="empty-inline">Chưa có đánh giá được duyệt.</p> }
+    @foreach (var item in Model.Reviews)
+    {
+      <article class="review">
+        <div class="avatar" style="overflow:hidden">
+          @if (!string.IsNullOrWhiteSpace(item.User?.AvatarUrl))
+          {
+            <img src="@item.User.AvatarUrl" alt="Avatar" style="width:100%;height:100%;border-radius:50%;object-fit:cover" />
+          }
+          else
+          {
+            @((item.User?.FullName ?? "K")[0])
+          }
+        </div>
+        <div>
+          <div class="review-head"><strong>@(item.User?.FullName ?? "Khách")</strong><span>★ @item.Review.Rating/5</span></div>
+          <h3>@item.Review.Title</h3>
+          <p>@item.Review.Content</p>
+          <small>@item.Review.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy")</small>
+        </div>
+      </article>
+    }
+  </div>
+  <aside>
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+      <form class="review-form" action="/phim/@movie.Id/danh-gia" method="post">@Html.AntiForgeryToken()<h2>Viết đánh giá</h2><label>Số sao<select name="rating"><option value="5">5 - Xuất sắc</option><option value="4">4 - Rất hay</option><option value="3">3 - Khá</option><option value="2">2 - Trung bình</option><option value="1">1 - Chưa tốt</option></select></label><label>Tiêu đề<input name="title" maxlength="120" /></label><label>Nội dung<textarea name="content" rows="6" minlength="3" maxlength="2000" required></textarea></label><button class="button">Gửi đánh giá</button></form>
+    }
+    else
+    {
+      <div class="review-form"><h2>Chia sẻ cảm nhận</h2><p>Đăng nhập để đánh giá và lưu phim yêu thích.</p><a class="button" href="/dang-nhap?returnUrl=/phim/@movie.Slug">Đăng nhập</a></div>
+    }
+  </aside>
+</section>
+
+@if (Model.GraphRecommendations.Count > 0)
+{
+  <section class="section compact" style="border-top:1px solid var(--line);padding-top:40px">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow" style="color:#008cc1">🕸 ĐỒ THỊ TRI THỨC NEO4J • GRAPH RECOMMENDATION</p>
+        <h2>Phim gợi ý liên quan</h2>
+        <p style="color:var(--muted);font-size:14px;margin-top:4px">
+          Thuật toán duyệt đồ thị (Graph Traversal) tìm kiếm các phim có cùng Đạo diễn, Diễn viên hoặc Thể loại trong mạng lưới Neo4j.
+        </p>
+      </div>
+    </div>
+    <div class="movie-grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">
+      @foreach (var item in Model.GraphRecommendations)
+      {
+        <div style="display:flex;flex-direction:column">
+          <partial name="_MovieCard" model="item.Movie" />
+          <div style="margin-top:8px">
+            <span class="badge" style="background:rgba(0,140,193,0.15);color:#5bc0de;border:1px solid rgba(0,140,193,0.4);font-size:11px;padding:4px 8px;border-radius:6px;display:inline-block">
+              🔗 @item.Reason
+            </span>
+          </div>
+        </div>
+      }
+    </div>
+  </section>
+}
+

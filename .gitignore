@@ -1,0 +1,9 @@
+bin/
+obj/
+.keys/
+.vs/
+*.user
+backups/
+tmp/
+node_modules/
+.DS_Store

@@ -1,0 +1,28 @@
+# Chạy từng lệnh bằng redis-cli.
+# Nhóm 1: Cache trang chủ và Leaderboard
+SET cache:home '{"generatedAt":"2026-09-22","items":[]}' EX 300
+GET cache:home
+ZINCRBY leaderboard:movies 1 movie-id
+ZREVRANGE leaderboard:movies 0 9 WITHSCORES
+
+# Nhóm 2: Lịch sử tìm kiếm người dùng (List, TTL 7 ngày)
+LPUSH recent-searches:user-id "phim tình cảm"
+LTRIM recent-searches:user-id 0 9
+EXPIRE recent-searches:user-id 604800
+LRANGE recent-searches:user-id 0 -1
+
+# Nhóm 3: Xác thực OTP Quên mật khẩu & Token phiên an toàn (TTL 5 phút / 10 phút)
+SET otp:demo@vietfilm.vn 582914 EX 300
+TTL otp:demo@vietfilm.vn
+GET otp:demo@vietfilm.vn
+SET reset-token:f8a7b9c1d2e3 demo@vietfilm.vn EX 600
+GET reset-token:f8a7b9c1d2e3
+DEL reset-token:f8a7b9c1d2e3
+
+# Nhóm 4: Xác thực OTP Đăng ký tài khoản & Dữ liệu đăng ký tạm thời (TTL 5 phút / 10 phút)
+SET reg-otp:newuser@vietfilm.vn 654321 EX 300
+GET reg-otp:newuser@vietfilm.vn
+SET reg-data:newuser@vietfilm.vn '{"username":"newuser","email":"newuser@vietfilm.vn","fullName":"Nguyễn Văn A"}' EX 600
+GET reg-data:newuser@vietfilm.vn
+DEL reg-otp:newuser@vietfilm.vn
+DEL reg-data:newuser@vietfilm.vn
