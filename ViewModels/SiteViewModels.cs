@@ -20,6 +20,7 @@ public sealed class MovieListViewModel
 {
     public List<Movie> Items { get; init; } = [];
     public List<string> Genres { get; init; } = [];
+    public List<string> RecentSearches { get; init; } = [];
     public string Query { get; init; } = "";
     public string Genre { get; init; } = "";
     public int? Year { get; init; }
@@ -36,18 +37,33 @@ public sealed class ReviewDisplay
     public Movie? Movie { get; init; }
 }
 
+public sealed class MovieDetailCacheItem
+{
+    public string MovieId { get; set; } = "";
+    public string Reason { get; set; } = "";
+}
+
+public sealed class MovieDetailPublicCache
+{
+    public List<MovieDetailCacheItem> Related { get; set; } = [];
+}
+
 public sealed class MovieDetailViewModel
 {
     public required Movie Movie { get; init; }
     public List<ReviewDisplay> Reviews { get; init; } = [];
+    public Review? UserReview { get; init; }
     public bool IsFavorite { get; init; }
     public List<(Movie Movie, string Reason)> GraphRecommendations { get; set; } = [];
+    public List<(string DateLabel, int Views)> DailyViews { get; init; } = [];
 }
 
 public sealed class AccountViewModel
 {
     public required User User { get; init; }
     public List<Movie> Favorites { get; init; } = [];
+    public List<ReviewDisplay> Reviews { get; init; } = [];
+    public List<EnrichedActivityLog> RecentActivities { get; init; } = [];
     public ChangePasswordInput ChangePassword { get; set; } = new();
 }
 

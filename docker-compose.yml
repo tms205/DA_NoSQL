@@ -18,12 +18,14 @@ services:
       Databases__Neo4jPassword: ${NEO4J_PASSWORD:-change-me-neo4j}
       Databases__AdminEmail: ${ADMIN_EMAIL:-admin@vietfilm.vn}
       Databases__AdminPassword: ${ADMIN_PASSWORD:-Admin@123}
-      EmailSettings__SenderEmail: ${SMTP_EMAIL:-}
-      EmailSettings__SenderPassword: ${SMTP_APP_PASSWORD:-}
+      SMTP_EMAIL: ${SMTP_EMAIL:-}
+      SMTP_APP_PASSWORD: ${SMTP_APP_PASSWORD:-}
     ports:
       - "3000:3000"
     volumes:
       - data_protection:/var/vietfilm/keys
+      - ./backups:/app/backups
+      - uploads_data:/app/wwwroot/uploads
     depends_on:
       mongodb:
         condition: service_healthy
@@ -87,6 +89,7 @@ services:
 
 volumes:
   data_protection:
+  uploads_data:
   mongo_data:
   redis_data:
   cassandra_data:

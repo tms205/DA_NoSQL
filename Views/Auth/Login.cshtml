@@ -6,6 +6,10 @@
 <section class="auth-shell">
   <form class="auth-card" action="/dang-nhap" method="post">
     @Html.AntiForgeryToken()
+    @if (!string.IsNullOrWhiteSpace(ViewBag.ReturnUrl as string))
+    {
+      <input type="hidden" name="returnUrl" value="@ViewBag.ReturnUrl" />
+    }
     <p class="eyebrow">Chào mừng trở lại</p>
     <h1>Đăng nhập</h1>
     <div asp-validation-summary="ModelOnly" class="form-error"></div>

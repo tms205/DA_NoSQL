@@ -59,4 +59,27 @@ public sealed class BackupJsonTests
         Assert.Equal("Đất Rừng Phương Nam", deserialized.Title);
         Assert.Equal("Hành trình tìm cha đầy gian nan của cậu bé An.", deserialized.Summary);
     }
+
+    [Fact]
+    public void Deserialize_ExtendedJsonObjectId_PreservesMovieAndUserIds()
+    {
+        var movieOid = ObjectId.GenerateNewId();
+        var userOid = ObjectId.GenerateNewId();
+        var json = $$"""
+        {
+          "MovieId": { "$oid": "{{movieOid}}" },
+          "UserId": { "$oid": "{{userOid}}" },
+          "ModeratedBy": { "$oid": "{{userOid}}" },
+          "Rating": 5,
+          "Content": "Rất hay"
+        }
+        """;
+
+        var review = JsonSerializer.Deserialize<Review>(json, JsonOptions);
+
+        Assert.NotNull(review);
+        Assert.Equal(movieOid, review.MovieId);
+        Assert.Equal(userOid, review.UserId);
+        Assert.Equal(userOid, review.ModeratedBy);
+    }
 }

@@ -28,10 +28,7 @@ public sealed class ObjectIdJsonConverter : JsonConverter<ObjectId>
         }
         else if (reader.TokenType == JsonTokenType.StartObject)
         {
-            while (reader.Read())
-            {
-                if (reader.TokenType == JsonTokenType.EndObject) break;
-            }
+            return ReadExtendedJsonObjectId(ref reader) ?? ObjectId.Empty;
         }
         return ObjectId.Empty;
     }
@@ -39,6 +36,25 @@ public sealed class ObjectIdJsonConverter : JsonConverter<ObjectId>
     public override void Write(Utf8JsonWriter writer, ObjectId value, JsonSerializerOptions options)
     {
         writer.WriteStringValue(value.ToString());
+    }
+
+    internal static ObjectId? ReadExtendedJsonObjectId(ref Utf8JsonReader reader)
+    {
+        ObjectId? parsed = null;
+        var depth = 1;
+        while (depth > 0 && reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.StartObject) depth++;
+            else if (reader.TokenType == JsonTokenType.EndObject) depth--;
+            else if (depth == 1 && reader.TokenType == JsonTokenType.PropertyName && reader.GetString() == "$oid")
+            {
+                if (reader.Read() && reader.TokenType == JsonTokenType.String && ObjectId.TryParse(reader.GetString(), out var oid))
+                {
+                    parsed = oid;
+                }
+            }
+        }
+        return parsed;
     }
 }
 
@@ -54,10 +70,7 @@ public sealed class NullableObjectIdJsonConverter : JsonConverter<ObjectId?>
         }
         else if (reader.TokenType == JsonTokenType.StartObject)
         {
-            while (reader.Read())
-            {
-                if (reader.TokenType == JsonTokenType.EndObject) break;
-            }
+            return ObjectIdJsonConverter.ReadExtendedJsonObjectId(ref reader);
         }
         return null;
     }
@@ -80,12 +93,13 @@ public sealed class BackupInfo
 public sealed class BackupSnapshot
 {
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public string Version { get; set; } = "1.0";
+    public string Version { get; set; } = "1.1";
     public List<Movie> Movies { get; set; } = [];
     public List<Review> Reviews { get; set; } = [];
+    public List<User> Users { get; set; } = [];
 }
 
-public sealed class BackupService(MongoContext db, GraphService graph, CacheService cache, IWebHostEnvironment env, ILogger<BackupService> logger)
+public sealed class BackupService(MongoContext db, MovieService movieService, GraphService graph, CacheService cache, IWebHostEnvironment env, ILogger<BackupService> logger)
 {
     private readonly string _backupDir = Path.Combine(env.ContentRootPath, "backups");
 
@@ -193,53 +207,62 @@ public sealed class BackupService(MongoContext db, GraphService graph, CacheServ
                     reviews = snapshot.Reviews;
                 }
             }
+            else
+            {
+                throw new InvalidDataException("Tệp JSON phải chứa mảng phim hoặc đối tượng BackupSnapshot.");
+            }
+        }
+        catch (InvalidDataException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Lỗi phân tích cú pháp JSON khi nhập phim");
-            return 0;
+            throw new InvalidDataException("Tệp JSON không đúng định dạng hợp lệ.", ex);
         }
 
         if (movies is null || movies.Count == 0) return 0;
 
         var count = 0;
+        var movieIdRemap = new Dictionary<ObjectId, ObjectId>();
         foreach (var m in movies)
         {
             if (string.IsNullOrWhiteSpace(m.Title)) continue;
             if (string.IsNullOrWhiteSpace(m.Slug)) m.Slug = TextHelper.Slugify(m.Title);
-            if (string.IsNullOrWhiteSpace(m.Id) || !ObjectId.TryParse(m.Id, out _))
-            {
-                m.Id = ObjectId.GenerateNewId().ToString();
-            }
+            var originalOid = ObjectId.TryParse(m.Id, out var parsedOriginal) ? parsedOriginal : ObjectId.GenerateNewId();
+            m.Id = originalOid.ToString();
 
             var existing = await db.Movies.Find(x => x.Slug == m.Slug).FirstOrDefaultAsync();
             NormalizeMovieTrailer(m, existing);
 
             if (existing is null)
             {
-                m.CreatedAt = DateTime.UtcNow;
+                m.CreatedAt = m.CreatedAt == default ? DateTime.UtcNow : m.CreatedAt;
                 m.UpdatedAt = DateTime.UtcNow;
-                m.Published = true;
                 await db.Movies.InsertOneAsync(m);
             }
             else
             {
+                var existingOid = ObjectId.Parse(existing.Id);
+                if (originalOid != existingOid) movieIdRemap[originalOid] = existingOid;
                 m.Id = existing.Id;
                 m.CreatedAt = existing.CreatedAt;
                 m.UpdatedAt = DateTime.UtcNow;
-                m.Published = true;
                 if (m.ViewCount == 0 && existing.ViewCount > 0) m.ViewCount = existing.ViewCount;
                 if (m.AverageRating == 0 && existing.AverageRating > 0) m.AverageRating = existing.AverageRating;
                 if (m.ReviewCount == 0 && existing.ReviewCount > 0) m.ReviewCount = existing.ReviewCount;
                 await db.Movies.ReplaceOneAsync(x => x.Id == m.Id, m);
             }
 
-            await graph.SyncMovieAsync(m);
+            try { await graph.SyncMovieAsync(m); }
+            catch (Exception ex) { logger.LogWarning(ex, "Không thể đồng bộ phim {Slug} sang Neo4j khi import", m.Slug); }
             count++;
         }
 
         if (reviews is not null && reviews.Count > 0)
         {
+            var affectedMovies = new HashSet<ObjectId>();
             try
             {
                 var validReviews = new List<Review>();
@@ -247,12 +270,17 @@ public sealed class BackupService(MongoContext db, GraphService graph, CacheServ
                 foreach (var r in reviews)
                 {
                     if (r.MovieId == ObjectId.Empty || r.UserId == ObjectId.Empty) continue;
+                    if (movieIdRemap.TryGetValue(r.MovieId, out var remapped)) r.MovieId = remapped;
                     if (string.IsNullOrWhiteSpace(r.Id) || !ObjectId.TryParse(r.Id, out _))
                     {
                         r.Id = ObjectId.GenerateNewId().ToString();
                     }
                     var key = $"{r.MovieId}_{r.UserId}";
-                    if (seenKeys.Add(key)) validReviews.Add(r);
+                    if (seenKeys.Add(key))
+                    {
+                        validReviews.Add(r);
+                        affectedMovies.Add(r.MovieId);
+                    }
                 }
                 if (validReviews.Count > 0)
                 {
@@ -263,24 +291,32 @@ public sealed class BackupService(MongoContext db, GraphService graph, CacheServ
             {
                 logger.LogWarning(ex, "Bỏ qua đánh giá trùng khi nhập từ snapshot");
             }
+
+            foreach (var mid in affectedMovies)
+            {
+                await movieService.RecalculateRatingAsync(mid);
+            }
         }
 
-        await cache.FlushAllCacheAsync();
+        await cache.ClearCacheKeysAsync();
         return count;
     }
 
     public async Task<string> CreateBackupSnapshotAsync()
     {
         EnsureDir();
-        var movies = await db.Movies.Find(Builders<Movie>.Filter.Empty).ToListAsync();
-        var reviews = await db.Reviews.Find(Builders<Review>.Filter.Empty).ToListAsync();
+        var moviesTask = db.Movies.Find(Builders<Movie>.Filter.Empty).ToListAsync();
+        var reviewsTask = db.Reviews.Find(Builders<Review>.Filter.Empty).ToListAsync();
+        var usersTask = db.Users.Find(Builders<User>.Filter.Empty).ToListAsync();
+        await Task.WhenAll(moviesTask, reviewsTask, usersTask);
 
         var snapshot = new BackupSnapshot
         {
             CreatedAt = DateTime.UtcNow,
-            Version = "1.0",
-            Movies = movies,
-            Reviews = reviews
+            Version = "1.1",
+            Movies = moviesTask.Result,
+            Reviews = reviewsTask.Result,
+            Users = usersTask.Result
         };
 
         var fileName = $"vietfilm_backup_{DateTime.UtcNow:yyyyMMdd_HHmmss}.json";
@@ -289,7 +325,8 @@ public sealed class BackupService(MongoContext db, GraphService graph, CacheServ
         var json = JsonSerializer.Serialize(snapshot, JsonOptions);
         await File.WriteAllTextAsync(filePath, json, new UTF8Encoding(true));
 
-        logger.LogInformation("Đã tạo bản sao lưu dữ liệu NoSQL: {FileName} ({Count} phim)", fileName, movies.Count);
+        logger.LogInformation("Đã tạo bản sao lưu dữ liệu NoSQL: {FileName} ({Movies} phim, {Reviews} đánh giá, {Users} người dùng)",
+            fileName, snapshot.Movies.Count, snapshot.Reviews.Count, snapshot.Users.Count);
         return fileName;
     }
 
@@ -337,94 +374,102 @@ public sealed class BackupService(MongoContext db, GraphService graph, CacheServ
         var snapshot = JsonSerializer.Deserialize<BackupSnapshot>(json, JsonOptions);
         if (snapshot is null || snapshot.Movies is null) return false;
 
-        // 1. Xóa và phục hồi collection movies trong MongoDB
+        // Pre-validate all movies, reviews, and users BEFORE mutating MongoDB so a corrupt snapshot never destroys live data.
+        var validMovies = new List<Movie>();
+        var seenSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in snapshot.Movies)
+        {
+            if (string.IsNullOrWhiteSpace(m.Title)) continue;
+            if (string.IsNullOrWhiteSpace(m.Slug)) m.Slug = TextHelper.Slugify(m.Title);
+            if (string.IsNullOrWhiteSpace(m.Id) || !ObjectId.TryParse(m.Id, out _))
+            {
+                m.Id = ObjectId.GenerateNewId().ToString();
+            }
+            NormalizeMovieTrailer(m);
+            if (seenSlugs.Add(m.Slug))
+            {
+                validMovies.Add(m);
+            }
+        }
+        if (validMovies.Count == 0)
+        {
+            throw new InvalidDataException("Bản sao lưu không có bộ phim hợp lệ nào; hủy thao tác khôi phục để bảo toàn dữ liệu hiện tại.");
+        }
+
+        var validReviews = new List<Review>();
+        var seenReviewKeys = new HashSet<string>();
+        foreach (var r in snapshot.Reviews ?? [])
+        {
+            if (r.MovieId == ObjectId.Empty || r.UserId == ObjectId.Empty) continue;
+            if (string.IsNullOrWhiteSpace(r.Id) || !ObjectId.TryParse(r.Id, out _))
+            {
+                r.Id = ObjectId.GenerateNewId().ToString();
+            }
+            if (seenReviewKeys.Add($"{r.MovieId}_{r.UserId}"))
+            {
+                validReviews.Add(r);
+            }
+        }
+
+        var validUsers = new List<User>();
+        var seenEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenUsernames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var u in snapshot.Users ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(u.Email) || string.IsNullOrWhiteSpace(u.Username)) continue;
+            if (string.IsNullOrWhiteSpace(u.Id) || !ObjectId.TryParse(u.Id, out _))
+            {
+                u.Id = ObjectId.GenerateNewId().ToString();
+            }
+            if (seenEmails.Add(u.Email) && seenUsernames.Add(u.Username))
+            {
+                validUsers.Add(u);
+            }
+        }
+
+        // 1. Replace movies & reviews atomically per collection after validation passes.
         await db.Movies.DeleteManyAsync(Builders<Movie>.Filter.Empty);
-        if (snapshot.Movies is not null && snapshot.Movies.Count > 0)
-        {
-            try
-            {
-                var validMovies = new List<Movie>();
-                var seenSlugs = new HashSet<string>();
+        await db.Movies.InsertManyAsync(validMovies, new InsertManyOptions { IsOrdered = true });
 
-                foreach (var m in snapshot.Movies)
-                {
-                    if (string.IsNullOrWhiteSpace(m.Title)) continue;
-                    if (string.IsNullOrWhiteSpace(m.Slug)) m.Slug = TextHelper.Slugify(m.Title);
-                    if (string.IsNullOrWhiteSpace(m.Id) || !ObjectId.TryParse(m.Id, out _))
-                    {
-                        m.Id = ObjectId.GenerateNewId().ToString();
-                    }
-
-                    NormalizeMovieTrailer(m);
-                    m.Published = true;
-
-                    if (seenSlugs.Add(m.Slug))
-                    {
-                        validMovies.Add(m);
-                    }
-                }
-
-                if (validMovies.Count > 0)
-                {
-                    await db.Movies.InsertManyAsync(validMovies, new InsertManyOptions { IsOrdered = false });
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Cảnh báo khi phục hồi danh sách phim");
-            }
-        }
-
-        // 2. Xóa và phục hồi collection reviews trong MongoDB (Lọc bỏ trùng lặp và ObjectId rỗng)
         await db.Reviews.DeleteManyAsync(Builders<Review>.Filter.Empty);
-        if (snapshot.Reviews is not null && snapshot.Reviews.Count > 0)
+        if (validReviews.Count > 0)
         {
-            try
-            {
-                var validReviews = new List<Review>();
-                var seenKeys = new HashSet<string>();
-
-                foreach (var r in snapshot.Reviews)
-                {
-                    if (r.MovieId == ObjectId.Empty || r.UserId == ObjectId.Empty)
-                    {
-                        continue;
-                    }
-
-                    if (string.IsNullOrWhiteSpace(r.Id) || !ObjectId.TryParse(r.Id, out _))
-                    {
-                        r.Id = ObjectId.GenerateNewId().ToString();
-                    }
-
-                    var key = $"{r.MovieId}_{r.UserId}";
-                    if (seenKeys.Add(key))
-                    {
-                        validReviews.Add(r);
-                    }
-                }
-
-                if (validReviews.Count > 0)
-                {
-                    await db.Reviews.InsertManyAsync(validReviews, new InsertManyOptions { IsOrdered = false });
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Bỏ qua một số đánh giá trùng lặp trong bản sao lưu");
-            }
+            await db.Reviews.InsertManyAsync(validReviews, new InsertManyOptions { IsOrdered = true });
         }
 
-        // 3. Tái đồng bộ dữ liệu vào đồ thị Neo4j
-        if (snapshot.Movies is not null)
+        // 2. Restore users if present in v1.1 snapshot (while guaranteeing admin accounts remain intact).
+        List<User> currentUsers;
+        if (validUsers.Count > 0 && validUsers.Any(u => u.Role == "admin"))
         {
-            foreach (var movie in snapshot.Movies)
-            {
-                await graph.SyncMovieAsync(movie);
-            }
+            await db.Users.DeleteManyAsync(Builders<User>.Filter.Empty);
+            await db.Users.InsertManyAsync(validUsers, new InsertManyOptions { IsOrdered = true });
+            currentUsers = validUsers;
+        }
+        else
+        {
+            currentUsers = await db.Users.Find(Builders<User>.Filter.Empty).ToListAsync();
         }
 
-        // 4. Làm sạch bộ nhớ đệm Redis
-        await cache.FlushAllCacheAsync();
+        // 3. Rebuild Neo4j graph cleanly (removes stale movies and restores LIKES & approved RATED edges).
+        try
+        {
+            await graph.RebuildFromMongoAsync(validMovies, currentUsers, validReviews);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không thể tái đồng bộ đồ thị Neo4j sau khi khôi phục MongoDB");
+        }
+
+        // 4. Clear only cache:* keys in Redis and re-sync leaderboard from restored view counts.
+        await cache.ClearCacheKeysAsync();
+        try
+        {
+            await cache.SyncLeaderboardAsync(validMovies.Select(m => (m.Id, m.ViewCount)));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không thể đồng bộ lại leaderboard Redis sau khi khôi phục");
+        }
 
         logger.LogInformation("Đã khôi phục thành công bản sao lưu NoSQL: {FileName}", safeFileName);
         return true;

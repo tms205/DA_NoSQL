@@ -1,14 +1,38 @@
+using System.Diagnostics;
 using Neo4j.Driver;
 using VietFilm.Models;
+using VietFilm.Utilities;
 
 namespace VietFilm.Services;
 
 public sealed class GraphService(IDriver driver, ILogger<GraphService> logger)
 {
+    public static List<string> SplitDirectors(string? director) => TextHelper.ParseList(director);
+
     private async Task ExecuteAsync(string query, object parameters)
     {
         await using var session = driver.AsyncSession();
         await session.ExecuteWriteAsync(async tx => { await tx.RunAsync(query, parameters); return 0; });
+    }
+
+    public async Task<(bool Online, long LatencyMs)> PingAsync()
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            await using var session = driver.AsyncSession(o => o.WithDefaultAccessMode(AccessMode.Read));
+            await session.ExecuteReadAsync(async tx =>
+            {
+                var cursor = await tx.RunAsync("RETURN 1 AS ok");
+                await cursor.SingleAsync();
+                return 0;
+            });
+            return (true, sw.ElapsedMilliseconds);
+        }
+        catch
+        {
+            return (false, sw.ElapsedMilliseconds);
+        }
     }
 
     public Task SyncMovieAsync(Movie movie) => ExecuteAsync("""
@@ -17,18 +41,61 @@ public sealed class GraphService(IDriver driver, ILogger<GraphService> logger)
         WITH DISTINCT m OPTIONAL MATCH (:Person)-[pr:DIRECTED|ACTED_IN]->(m) DELETE pr
         WITH DISTINCT m
         FOREACH (genre IN $genres | MERGE (g:Genre {name:genre}) MERGE (m)-[:IN_GENRE]->(g))
-        FOREACH (director IN CASE WHEN $director='' THEN [] ELSE [$director] END | MERGE (d:Person {name:director}) MERGE (d)-[:DIRECTED]->(m))
+        FOREACH (director IN $directors | MERGE (d:Person {name:director}) MERGE (d)-[:DIRECTED]->(m))
         FOREACH (actor IN $cast | MERGE (a:Person {name:actor}) MERGE (a)-[:ACTED_IN]->(m))
-        """, new { id = movie.Id, title = movie.Title, year = movie.ReleaseYear, slug = movie.Slug, genres = movie.Genres, director = movie.Director, cast = movie.Cast.Select(x => x.Name).ToArray() });
+        """, new
+    {
+        id = movie.Id,
+        title = movie.Title,
+        year = movie.ReleaseYear,
+        slug = movie.Slug,
+        genres = movie.Genres,
+        directors = SplitDirectors(movie.Director),
+        cast = movie.Cast.Select(x => x.Name).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+    });
 
-    public Task RecordPreferenceAsync(string userId, string movieId, string relationship)
+    public Task RecordPreferenceAsync(string userId, string movieId, string relationship, int? rating = null)
     {
         var rel = relationship is "LIKES" or "RATED" or "VIEWED" ? relationship : "VIEWED";
-        return ExecuteAsync($"MERGE (u:User {{id:$userId}}) MERGE (m:Movie {{id:$movieId}}) MERGE (u)-[r:{rel}]->(m) SET r.updatedAt=datetime()", new { userId, movieId });
+        if (rel == "RATED" && rating.HasValue)
+        {
+            return ExecuteAsync(
+                "MERGE (u:User {id:$userId}) MERGE (m:Movie {id:$movieId}) MERGE (u)-[r:RATED]->(m) SET r.updatedAt=datetime(), r.rating=$rating",
+                new { userId, movieId, rating = rating.Value });
+        }
+        return ExecuteAsync(
+            $"MERGE (u:User {{id:$userId}}) MERGE (m:Movie {{id:$movieId}}) MERGE (u)-[r:{rel}]->(m) SET r.updatedAt=datetime()",
+            new { userId, movieId });
     }
 
-    public Task RemoveLikeAsync(string userId, string movieId) => ExecuteAsync("MATCH (:User {id:$userId})-[r:LIKES]->(:Movie {id:$movieId}) DELETE r", new { userId, movieId });
-    public Task DeleteMovieAsync(string movieId) => ExecuteAsync("MATCH (m:Movie {id:$movieId}) DETACH DELETE m", new { movieId });
+    public Task RemoveLikeAsync(string userId, string movieId) =>
+        ExecuteAsync("MATCH (:User {id:$userId})-[r:LIKES]->(:Movie {id:$movieId}) DELETE r", new { userId, movieId });
+
+    public Task RemoveRatingAsync(string userId, string movieId) =>
+        ExecuteAsync("MATCH (:User {id:$userId})-[r:RATED]->(:Movie {id:$movieId}) DELETE r", new { userId, movieId });
+
+    public Task DeleteMovieAsync(string movieId) =>
+        ExecuteAsync("MATCH (m:Movie {id:$movieId}) DETACH DELETE m", new { movieId });
+
+    public async Task RebuildFromMongoAsync(IEnumerable<Movie> movies, IEnumerable<User> users, IEnumerable<Review> reviews)
+    {
+        await ExecuteAsync("MATCH (n) DETACH DELETE n", new { });
+        foreach (var movie in movies)
+        {
+            await SyncMovieAsync(movie);
+        }
+        foreach (var user in users)
+        {
+            foreach (var favMovieId in user.FavoriteMovieIds)
+            {
+                await RecordPreferenceAsync(user.Id, favMovieId.ToString(), "LIKES");
+            }
+        }
+        foreach (var review in reviews.Where(r => r.Status == "approved"))
+        {
+            await RecordPreferenceAsync(review.UserId.ToString(), review.MovieId.ToString(), "RATED", review.Rating);
+        }
+    }
 
     public async Task<List<string>> RecommendAsync(string userId, int limit = 6)
     {
@@ -38,10 +105,14 @@ public sealed class GraphService(IDriver driver, ILogger<GraphService> logger)
             return await session.ExecuteReadAsync(async tx =>
             {
                 var cursor = await tx.RunAsync("""
-                    MATCH (u:User {id:$userId})-[:LIKES|RATED|VIEWED]->(seen:Movie)-[:IN_GENRE]->(g:Genre)<-[:IN_GENRE]-(candidate:Movie)
-                    WHERE NOT (u)-[:LIKES|RATED]->(candidate)
+                    MATCH (u:User {id:$userId})-[pref:LIKES|RATED|VIEWED]->(seen:Movie)-[:IN_GENRE]->(g:Genre)<-[:IN_GENRE]-(candidate:Movie)
+                    WHERE (type(pref) <> 'RATED' OR pref.rating IS NULL OR pref.rating >= 3)
+                      AND NOT (u)-[:LIKES|RATED]->(candidate)
                     OPTIONAL MATCH (candidate)<-[r:RATED]-()
-                    RETURN candidate.id AS id,count(DISTINCT seen)*3+count(r) AS score
+                    OPTIONAL MATCH (u)-[:LIKES]->(:Movie)<-[:LIKES]-(peer:User)-[:LIKES]->(candidate)
+                    WHERE peer.id <> $userId
+                    RETURN candidate.id AS id,
+                           count(DISTINCT seen) * 3 + count(DISTINCT peer) * 4 + count(DISTINCT r) AS score
                     ORDER BY score DESC LIMIT $limit
                     """, new { userId, limit = (long)Math.Max(0, limit) });
                 var records = await cursor.ToListAsync();
@@ -55,12 +126,13 @@ public sealed class GraphService(IDriver driver, ILogger<GraphService> logger)
         }
     }
 
-    public async Task<(long NodeCount, long RelCount)> GetGraphMetricsAsync()
+    public async Task<(bool Online, long LatencyMs, long NodeCount, long RelCount)> GetGraphMetricsAsync()
     {
+        var sw = Stopwatch.StartNew();
         try
         {
             await using var session = driver.AsyncSession(o => o.WithDefaultAccessMode(AccessMode.Read));
-            return await session.ExecuteReadAsync(async tx =>
+            var (nodes, rels) = await session.ExecuteReadAsync(async tx =>
             {
                 var nCursor = await tx.RunAsync("MATCH (n) RETURN count(n) AS cnt");
                 var rCursor = await tx.RunAsync("MATCH ()-[r]->() RETURN count(r) AS cnt");
@@ -68,11 +140,12 @@ public sealed class GraphService(IDriver driver, ILogger<GraphService> logger)
                 var rRec = await rCursor.SingleAsync();
                 return (nRec["cnt"].As<long>(), rRec["cnt"].As<long>());
             });
+            return (true, sw.ElapsedMilliseconds, nodes, rels);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Không thể đọc metrics từ Neo4j");
-            return (0, 0);
+            return (false, sw.ElapsedMilliseconds, 0, 0);
         }
     }
 
@@ -87,13 +160,18 @@ public sealed class GraphService(IDriver driver, ILogger<GraphService> logger)
                     MATCH (m:Movie {id: $movieId})
                     MATCH (m)-[r1:IN_GENRE|DIRECTED|ACTED_IN]-(common)-[r2:IN_GENRE|DIRECTED|ACTED_IN]-(rec:Movie)
                     WHERE rec.id <> $movieId
-                    WITH rec, 
-                         collect(DISTINCT CASE 
-                            WHEN type(r1) = 'DIRECTED' THEN 'Cùng đạo diễn ' + common.name
-                            WHEN type(r1) = 'ACTED_IN' THEN 'Cùng diễn viên ' + common.name
-                            ELSE 'Cùng thể loại ' + common.name END) AS reasons,
+                    WITH rec,
+                         collect(DISTINCT CASE
+                            WHEN type(r1) = 'DIRECTED' AND type(r2) = 'DIRECTED' THEN '1|Cùng đạo diễn ' + common.name
+                            WHEN type(r1) = 'ACTED_IN' AND type(r2) = 'ACTED_IN' THEN '2|Cùng diễn viên ' + common.name
+                            WHEN type(r1) = 'DIRECTED' OR type(r2) = 'DIRECTED' THEN '3|Liên quan đạo diễn ' + common.name
+                            WHEN type(r1) = 'ACTED_IN' OR type(r2) = 'ACTED_IN' THEN '4|Liên quan diễn viên ' + common.name
+                            ELSE '5|Cùng thể loại ' + common.name END) AS taggedReasons,
                          count(DISTINCT common) AS score
-                    RETURN rec.id AS id, reasons[0] AS primaryReason
+                    UNWIND taggedReasons AS tr
+                    WITH rec, score, tr ORDER BY tr ASC
+                    WITH rec, score, collect(tr)[0] AS bestReason
+                    RETURN rec.id AS id, substring(bestReason, 2) AS primaryReason
                     ORDER BY score DESC, rec.title ASC
                     LIMIT $limit
                     """, new { movieId, limit = (long)limit });

@@ -9,6 +9,16 @@
     <select name="sort"><option value="newest" selected="@(Model.Sort == "newest")">Mới nhất</option><option value="rating" selected="@(Model.Sort == "rating")">Điểm cao</option><option value="views" selected="@(Model.Sort == "views")">Xem nhiều</option></select>
     <button class="button">Lọc phim</button>
   </form>
+  @if (Model.RecentSearches.Count > 0)
+  {
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px">
+      <span style="font-size:12px;color:var(--muted)">Tìm gần đây (Redis):</span>
+      @foreach (var term in Model.RecentSearches)
+      {
+        <a class="badge" href="/phim?q=@Uri.EscapeDataString(term)" style="cursor:pointer">@term</a>
+      }
+    </div>
+  }
   <p class="result-count">@Model.Total kết quả</p>
   <div class="movie-grid">@foreach (var movie in Model.Items) { <partial name="_MovieCard" model="movie" /> }</div>
   @if (Model.Pages > 1) { <nav class="pagination">@for (var i=1;i<=Model.Pages;i++) { <a class="@(i==Model.Page?"active":"")" href="/phim?q=@Uri.EscapeDataString(Model.Query)&genre=@Uri.EscapeDataString(Model.Genre)&year=@Model.Year&sort=@Model.Sort&page=@i">@i</a> }</nav> }

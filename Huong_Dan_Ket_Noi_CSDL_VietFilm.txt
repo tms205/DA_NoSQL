@@ -1,0 +1,147 @@
+================================================================================
+          HƯỚNG DẪN KẾT NỐI VÀ TRUY VẤN 4 CƠ SỞ DỮ LIỆU NOSQL (VIETFILM)
+================================================================================
+
+Dự án VietFilm sử dụng kiến trúc Polyglot Persistence với 4 cơ sở dữ liệu NoSQL:
+1. MongoDB 7 : Nguồn dữ liệu chính (3 collections: movies, users, reviews).
+2. Redis 7   : Cache trang chủ/chi tiết phim, Leaderboard lượt xem, Lịch sử tìm
+               kiếm, OTP/Token có TTL và Rate Limiting đăng nhập/OTP.
+               (Lưu ý: phiên đăng nhập dùng Cookie ASP.NET Core, KHÔNG lưu key session:*).
+3. Cassandra 5: Lưu log hoạt động và lượt xem dạng Time-Series có TTL 90 ngày
+               (activity_by_user, activity_by_month, views_by_movie).
+4. Neo4j 5   : Đồ thị tri thức gợi ý phim (Movie, Genre, Person, User và 6 loại
+               quan hệ: IN_GENRE, DIRECTED, ACTED_IN, LIKES, RATED, VIEWED).
+
+--------------------------------------------------------------------------------
+1. MONGODB - KẾT NỐI QUA MONGODB COMPASS / MONGOSH
+--------------------------------------------------------------------------------
+* CỔNG KẾT NỐI:
+  - Docker Compose ánh xạ cả 27017 và 27018 vào MongoDB container (`27018:27017`).
+  - Nếu máy Windows có sẵn dịch vụ MongoDB chạy cổng 27017, HÃY DÙNG CỔNG 27018:
+      mongodb://localhost:27018/vietfilm
+
+* 3 COLLECTIONS THỰC TẾ (Infrastructure/MongoContext.cs):
+  - movies  : 18 phim mẫu khi seed lần đầu (title, slug, summary, releaseYear,
+              runtimeMinutes, type, genres: string[], director, cast: [{name,role,photoUrl}],
+              posterUrl, bannerUrl, trailerUrl, published, averageRating,
+              reviewCount, viewCount, createdAt, updatedAt).
+  - users   : 17 tài khoản mẫu (1 admin + 16 user) với username, email,
+              passwordHash (BCrypt), fullName, avatarUrl, role ("admin"|"user"),
+              status ("active"|"locked"), favoriteMovieIds: ObjectId[].
+  - reviews : 200 đánh giá mẫu với movieId (ObjectId), userId (ObjectId),
+              rating (1-5), title, content, status ("pending"|"approved"|"hidden"),
+              moderatedBy, moderatedAt, createdAt, updatedAt.
+
+* TRUY VẤN MẪU TRÊN COMPASS / MONGOSH (khớp đúng schema thực tế):
+  - Tìm phim theo tiêu đề:
+      { "title": "Mắt Biếc" }
+  - Lọc theo thể loại (genres là mảng chuỗi string[]):
+      { "published": true, "genres": "Tình cảm" }
+  - Chạy trọn bộ script CRUD + Aggregation:
+      mongosh mongodb://localhost:27018/vietfilm database/mongodb/queries.mongosh.js
+
+--------------------------------------------------------------------------------
+2. REDIS - KẾT NỐI QUA TABLEPLUS / REDIS-CLI
+--------------------------------------------------------------------------------
+* THÔNG SỐ KẾT NỐI:
+  - Host: 127.0.0.1 | Port: 6379 | Password: (trống) | Database: 0
+
+* CÁC NHÓM KEY THỰC TẾ (Services/CacheService.cs):
+  1. cache:home (String JSON HomePublicCache: Featured & Latest, TTL 300s)
+  2. cache:movie:{movieId} (String JSON danh sách phim liên quan từ Neo4j, TTL 180s)
+  3. leaderboard:movies (Sorted Set: member = movieId, score = lượt xem)
+  4. recent-searches:{userId} (List khử trùng, tối đa 10 từ khóa, TTL 7 ngày)
+  5. otp:{email} & reg-otp:{email} (String mã OTP 6 số, TTL 300s)
+  6. reset-token:{token} (String email tương ứng token, TTL 600s, tiêu thụ bằng GETDEL)
+  7. reg-data:{email} (String JSON PendingRegistration chờ kích hoạt, TTL 600s)
+  8. otp-cooldown:{type}:{email} (60s), otp-attempts:{type}:{email} (300s),
+     login-attempts:{identity} (900s)
+
+* LỆNH MẪU TRÊN REDIS-CLI / TABLEPLUS:
+  - Xem bảng xếp hạng top 10 phim:
+      ZREVRANGE leaderboard:movies 0 9 WITHSCORES
+  - Xem cache trang chủ và TTL còn lại:
+      GET cache:home
+      TTL cache:home
+  - Xem lịch sử tìm kiếm gần đây của user:
+      LRANGE recent-searches:<userId> 0 9
+
+--------------------------------------------------------------------------------
+3. CASSANDRA - KẾT NỐI QUA TABLEPLUS / CQLSH
+--------------------------------------------------------------------------------
+* THÔNG SỐ KẾT NỐI:
+  - Host: 127.0.0.1 | Port: 9042 | User: cassandra | Password: cassandra | Keyspace: vietfilm
+
+* 3 BẢNG THỰC TẾ (Infrastructure/CassandraContext.cs, TTL mặc định 90 ngày):
+  1. activity_by_user:
+     - PRIMARY KEY ((user_id, event_date), event_time, event_id)
+     - CLUSTERING ORDER BY (event_time DESC)
+     - Cột: user_id, event_date, event_time, event_id, action, movie_id, metadata
+  2. activity_by_month:
+     - PRIMARY KEY ((month, action), event_time, event_id)
+     - CLUSTERING ORDER BY (event_time DESC)
+     - Cột: month ('yyyy-MM'), action, event_time, event_id, user_id, movie_id, metadata
+  3. views_by_movie:
+     - PRIMARY KEY ((movie_id, view_date), viewed_at, event_id)
+     - CLUSTERING ORDER BY (viewed_at DESC)
+     - Cột: movie_id, view_date, viewed_at, event_id, user_id
+
+* TRUY VẤN CQL ĐÚNG PARTITION KEY (không dùng ALLOW FILTERING):
+  - Xem lịch sử theo tháng và hành động:
+      SELECT * FROM vietfilm.activity_by_month
+      WHERE month = '2026-12' AND action = 'VIEW_MOVIE' LIMIT 20;
+  - Xem lịch sử của 1 user theo ngày UTC:
+      SELECT * FROM vietfilm.activity_by_user
+      WHERE user_id = '<userId>' AND event_date = '2026-12-11' LIMIT 20;
+  - Xem lượt xem 1 phim theo ngày UTC:
+      SELECT * FROM vietfilm.views_by_movie
+      WHERE movie_id = '<movieId>' AND view_date = '2026-12-11' LIMIT 50;
+
+--------------------------------------------------------------------------------
+4. NEO4J - TRỰC QUAN HÓA QUA NEO4J BROWSER
+--------------------------------------------------------------------------------
+* THÔNG SỐ KẾT NỐI:
+  - Web UI: http://localhost:7474 | Bolt URL: bolt://localhost:7687
+  - Username: neo4j | Password: change-me-neo4j (hoặc theo .env)
+
+* GRAPH SCHEMA THỰC TẾ (Services/GraphService.cs):
+  - 4 loại Node (đều có Unique Constraint):
+    + (:Movie {id, title, year, slug})
+    + (:Genre {name})
+    + (:Person {name})   -- Đạo diễn nhiều tên được tách riêng từng node
+    + (:User {id})
+  - 6 loại Relationship:
+    + (Movie)-[:IN_GENRE]->(Genre)
+    + (Person)-[:DIRECTED]->(Movie)
+    + (Person)-[:ACTED_IN]->(Movie)
+    + (User)-[:LIKES {updatedAt}]->(Movie)
+    + (User)-[:VIEWED {updatedAt}]->(Movie)
+    + (User)-[:RATED {rating, updatedAt}]->(Movie)
+
+* TRUY VẤN CYPHER MẪU:
+  1. Xem toàn cảnh đồ thị phim - thể loại - đạo diễn - diễn viên:
+       MATCH (m:Movie)-[r]-(n) RETURN m, r, n LIMIT 100;
+  2. Xem phim "Bố Già" (kiểm tra đạo diễn Trấn Thành liên kết sang Mai & Nhà Bà Nữ):
+       MATCH (p:Person {name: 'Trấn Thành'})-[r:DIRECTED|ACTED_IN]->(m:Movie)
+       RETURN p, r, m;
+  3. Gợi ý phim liên quan (cùng đạo diễn / diễn viên / thể loại):
+       MATCH (m:Movie {title: 'Mắt Biếc'})-[:IN_GENRE|DIRECTED|ACTED_IN]-(c)-[:IN_GENRE|DIRECTED|ACTED_IN]-(rec:Movie)
+       WHERE rec.id <> m.id
+       RETURN rec.title, count(DISTINCT c) AS score ORDER BY score DESC LIMIT 5;
+  4. Thống kê số lượng phim theo từng thể loại:
+       MATCH (g:Genre)<-[:IN_GENRE]-(m:Movie)
+       RETURN g.name AS TheLoai, count(m) AS SoLuongPhim ORDER BY SoLuongPhim DESC;
+
+--------------------------------------------------------------------------------
+BẢNG TỔNG HỢP NHANH THÔNG SỐ KẾT NỐI
+--------------------------------------------------------------------------------
+Hệ CSDL   | Công cụ GUI          | Host / URL             | Port        | Database / Keyspace
+----------+----------------------+------------------------+-------------+--------------------
+MongoDB   | MongoDB Compass      | localhost              | 27018 (*)   | vietfilm
+Redis     | TablePlus            | 127.0.0.1              | 6379        | 0
+Cassandra | TablePlus / cqlsh    | 127.0.0.1              | 9042        | vietfilm
+Neo4j     | Neo4j Browser        | http://localhost:7474  | 7687 (bolt) | neo4j
+
+(*) Cổng 27018 trỏ thẳng vào container MongoDB của dự án VietFilm để tránh trùng
+    với dịch vụ MongoDB cục bộ trên Windows (27017).
+================================================================================

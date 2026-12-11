@@ -11,19 +11,35 @@ using VietFilm.ViewModels;
 
 namespace VietFilm.Controllers;
 
-public sealed class AuthController(MongoContext db, ActivityService activity, CacheService cache, EmailService emailService) : Controller
+public sealed class AuthController(MongoContext db, ActivityService activity, CacheService cache, EmailService emailService, ILogger<AuthController> logger) : Controller
 {
+    private const int MaxOtpAttempts = 5;
+    private const int MaxLoginAttempts = 10;
+
     [HttpGet("dang-nhap")]
-    public IActionResult Login() => View(new LoginInput());
+    public IActionResult Login(string? returnUrl = null)
+    {
+        ViewBag.ReturnUrl = returnUrl;
+        return View(new LoginInput());
+    }
 
     [HttpPost("dang-nhap")]
     public async Task<IActionResult> Login(LoginInput input, string? returnUrl = null)
     {
+        ViewBag.ReturnUrl = returnUrl;
         if (!ModelState.IsValid) return View(input);
         var identity = TextHelper.Clean(input.Identity, 120).ToLowerInvariant();
+
+        if (await cache.GetLoginAttemptsAsync(identity) >= MaxLoginAttempts)
+        {
+            ModelState.AddModelError("", "Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.");
+            return View(input);
+        }
+
         var user = await db.Users.Find(x => x.Username == identity || x.Email == identity).FirstOrDefaultAsync();
         if (user is null || !BCrypt.Net.BCrypt.Verify(input.Password, user.PasswordHash))
         {
+            await cache.RecordFailedLoginAsync(identity);
             ModelState.AddModelError("", "Tên đăng nhập hoặc mật khẩu không đúng.");
             return View(input);
         }
@@ -32,8 +48,9 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
             ModelState.AddModelError("", "Tài khoản đang bị khóa.");
             return View(input);
         }
+        await cache.ResetLoginAttemptsAsync(identity);
         await SignInAsync(user);
-        _ = activity.LogAsync(user.Id, "LOGIN");
+        await activity.LogAsync(user.Id, "LOGIN");
         TempData["FlashType"] = "success";
         TempData["FlashMessage"] = $"Xin chào {user.FullName}.";
         if (!string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl)) return LocalRedirect(returnUrl);
@@ -72,20 +89,21 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
         };
 
         var otp = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
-        await cache.SetRegisterDataAsync(email, pending, TimeSpan.FromMinutes(10));
-        await cache.SetRegisterOtpAsync(email, otp, TimeSpan.FromMinutes(5));
-        await cache.SetOtpCooldownAsync("register", email, TimeSpan.FromSeconds(60));
-
         try
         {
+            await cache.SetRegisterDataAsync(email, pending, TimeSpan.FromMinutes(10));
+            await cache.SetRegisterOtpAsync(email, otp, TimeSpan.FromMinutes(5));
+            await cache.ResetOtpAttemptsAsync("register", email);
             await emailService.SendRegisterOtpEmailAsync(email, otp, pending.FullName);
+            await cache.SetOtpCooldownAsync("register", email, TimeSpan.FromSeconds(60));
             TempData["FlashType"] = "success";
             TempData["FlashMessage"] = $"Mã OTP xác thực đã được gửi tới email {email}. Vui lòng nhập mã để kích hoạt tài khoản.";
             return Redirect($"/xac-thuc-dang-ky?email={Uri.EscapeDataString(email)}");
         }
         catch (Exception ex)
         {
-            ModelState.AddModelError("", $"Không thể gửi email OTP kích hoạt: {ex.Message}. Vui lòng kiểm tra lại cấu hình Email/SMTP trong appsettings.json.");
+            logger.LogError(ex, "Không thể gửi OTP đăng ký tới {Email}", email);
+            ModelState.AddModelError("", "Không thể gửi email OTP kích hoạt. Vui lòng kiểm tra cấu hình SMTP hoặc Redis và thử lại sau.");
             return View(input);
         }
     }
@@ -115,7 +133,14 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
 
         if (cachedOtp != input.Otp.Trim())
         {
-            ModelState.AddModelError("Otp", "Mã OTP không chính xác. Vui lòng kiểm tra lại.");
+            var attempts = await cache.IncrementOtpAttemptsAsync("register", email, TimeSpan.FromMinutes(5));
+            if (attempts >= MaxOtpAttempts)
+            {
+                await cache.DeleteRegisterOtpAsync(email);
+                ModelState.AddModelError("Otp", "Bạn đã nhập sai OTP quá 5 lần. Mã OTP đã bị hủy, vui lòng gửi lại mã mới.");
+                return View(input);
+            }
+            ModelState.AddModelError("Otp", $"Mã OTP không chính xác (còn {MaxOtpAttempts - attempts} lần thử).");
             return View(input);
         }
 
@@ -147,9 +172,10 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
         await db.Users.InsertOneAsync(user);
         await cache.DeleteRegisterOtpAsync(email);
         await cache.DeleteRegisterDataAsync(email);
+        await cache.ResetOtpAttemptsAsync("register", email);
 
         await SignInAsync(user);
-        _ = activity.LogAsync(user.Id, "REGISTER");
+        await activity.LogAsync(user.Id, "REGISTER");
 
         TempData["FlashType"] = "success";
         TempData["FlashMessage"] = $"Chúc mừng {user.FullName}, tài khoản đã được kích hoạt thành công!";
@@ -178,19 +204,21 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
         }
 
         var otp = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
-        await cache.SetRegisterOtpAsync(cleanEmail, otp, TimeSpan.FromMinutes(5));
-        await cache.SetOtpCooldownAsync("register", cleanEmail, TimeSpan.FromSeconds(60));
-
         try
         {
+            await cache.SetRegisterDataAsync(cleanEmail, pending, TimeSpan.FromMinutes(10));
+            await cache.SetRegisterOtpAsync(cleanEmail, otp, TimeSpan.FromMinutes(5));
+            await cache.ResetOtpAttemptsAsync("register", cleanEmail);
             await emailService.SendRegisterOtpEmailAsync(cleanEmail, otp, pending.FullName);
+            await cache.SetOtpCooldownAsync("register", cleanEmail, TimeSpan.FromSeconds(60));
             TempData["FlashType"] = "success";
             TempData["FlashMessage"] = $"Đã gửi lại mã OTP kích hoạt mới tới email {cleanEmail}.";
         }
         catch (Exception ex)
         {
+            logger.LogError(ex, "Không thể gửi lại OTP đăng ký tới {Email}", cleanEmail);
             TempData["FlashType"] = "danger";
-            TempData["FlashMessage"] = $"Không thể gửi email OTP: {ex.Message}";
+            TempData["FlashMessage"] = "Không thể gửi lại email OTP. Vui lòng thử lại sau.";
         }
 
         return Redirect($"/xac-thuc-dang-ky?email={Uri.EscapeDataString(cleanEmail)}");
@@ -219,19 +247,20 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
         }
 
         var otp = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
-        await cache.SetOtpAsync(email, otp, TimeSpan.FromMinutes(5));
-        await cache.SetOtpCooldownAsync("forgot", email, TimeSpan.FromSeconds(60));
-
         try
         {
+            await cache.SetOtpAsync(email, otp, TimeSpan.FromMinutes(5));
+            await cache.ResetOtpAttemptsAsync("forgot", email);
             await emailService.SendOtpEmailAsync(email, otp);
+            await cache.SetOtpCooldownAsync("forgot", email, TimeSpan.FromSeconds(60));
             TempData["FlashType"] = "success";
             TempData["FlashMessage"] = $"Mã xác thực OTP đã được gửi đến email {email}. Vui lòng kiểm tra hộp thư đến (hoặc thư mục Spam).";
             return Redirect($"/xac-thuc-otp?email={Uri.EscapeDataString(email)}");
         }
         catch (Exception ex)
         {
-            ModelState.AddModelError("", $"Không thể gửi email OTP: {ex.Message}. Vui lòng kiểm tra lại cấu hình Email/SMTP trong appsettings.json.");
+            logger.LogError(ex, "Không thể gửi OTP khôi phục mật khẩu tới {Email}", email);
+            ModelState.AddModelError("", "Không thể gửi email OTP khôi phục mật khẩu. Vui lòng kiểm tra cấu hình SMTP hoặc Redis và thử lại sau.");
             return View(input);
         }
     }
@@ -267,19 +296,20 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
         }
 
         var otp = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
-        await cache.SetOtpAsync(cleanEmail, otp, TimeSpan.FromMinutes(5));
-        await cache.SetOtpCooldownAsync("forgot", cleanEmail, TimeSpan.FromSeconds(60));
-
         try
         {
+            await cache.SetOtpAsync(cleanEmail, otp, TimeSpan.FromMinutes(5));
+            await cache.ResetOtpAttemptsAsync("forgot", cleanEmail);
             await emailService.SendOtpEmailAsync(cleanEmail, otp);
+            await cache.SetOtpCooldownAsync("forgot", cleanEmail, TimeSpan.FromSeconds(60));
             TempData["FlashType"] = "success";
             TempData["FlashMessage"] = $"Đã gửi lại mã xác thực OTP mới tới email {cleanEmail}.";
         }
         catch (Exception ex)
         {
+            logger.LogError(ex, "Không thể gửi lại OTP khôi phục mật khẩu tới {Email}", cleanEmail);
             TempData["FlashType"] = "danger";
-            TempData["FlashMessage"] = $"Không thể gửi email OTP: {ex.Message}";
+            TempData["FlashMessage"] = "Không thể gửi lại email OTP. Vui lòng thử lại sau.";
         }
 
         return Redirect($"/xac-thuc-otp?email={Uri.EscapeDataString(cleanEmail)}");
@@ -300,11 +330,19 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
 
         if (cachedOtp != input.Otp.Trim())
         {
-            ModelState.AddModelError("Otp", "Mã OTP không chính xác. Vui lòng thử lại.");
+            var attempts = await cache.IncrementOtpAttemptsAsync("forgot", email, TimeSpan.FromMinutes(5));
+            if (attempts >= MaxOtpAttempts)
+            {
+                await cache.DeleteOtpAsync(email);
+                ModelState.AddModelError("Otp", "Bạn đã nhập sai OTP quá 5 lần. Mã OTP đã bị hủy, vui lòng yêu cầu gửi lại mã mới.");
+                return View(input);
+            }
+            ModelState.AddModelError("Otp", $"Mã OTP không chính xác (còn {MaxOtpAttempts - attempts} lần thử).");
             return View(input);
         }
 
         await cache.DeleteOtpAsync(email);
+        await cache.ResetOtpAttemptsAsync("forgot", email);
         var resetToken = Guid.NewGuid().ToString("N");
         await cache.SetResetTokenAsync(resetToken, email, TimeSpan.FromMinutes(10));
 
@@ -339,7 +377,7 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
     {
         if (!ModelState.IsValid) return View(input);
 
-        var email = await cache.GetEmailByResetTokenAsync(input.Token);
+        var email = await cache.ConsumeResetTokenAsync(input.Token);
         if (string.IsNullOrWhiteSpace(email))
         {
             ModelState.AddModelError("", "Phiên đặt lại mật khẩu đã hết hạn hoặc không hợp lệ. Vui lòng thực hiện lại.");
@@ -361,8 +399,7 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
                 .Set(x => x.UpdatedAt, DateTime.UtcNow)
         );
 
-        await cache.DeleteResetTokenAsync(input.Token);
-        _ = activity.LogAsync(user.Id, "RESET_PASSWORD");
+        await activity.LogAsync(user.Id, "RESET_PASSWORD");
 
         TempData["FlashType"] = "success";
         TempData["FlashMessage"] = "Đổi mật khẩu thành công! Bạn có thể đăng nhập bằng mật khẩu mới ngay.";

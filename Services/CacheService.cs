@@ -1,11 +1,26 @@
-using StackExchange.Redis;
+using System.Diagnostics;
 using System.Text.Json;
+using StackExchange.Redis;
 
 namespace VietFilm.Services;
 
 public sealed class CacheService(IConnectionMultiplexer redis)
 {
     private readonly IDatabase _db = redis.GetDatabase();
+
+    public async Task<(bool Online, long LatencyMs)> PingAsync()
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var ping = await _db.PingAsync();
+            return (true, (long)Math.Max(0, Math.Round(ping.TotalMilliseconds)));
+        }
+        catch
+        {
+            return (false, sw.ElapsedMilliseconds);
+        }
+    }
 
     public async Task<T?> GetAsync<T>(string key)
     {
@@ -22,9 +37,24 @@ public sealed class CacheService(IConnectionMultiplexer redis)
     {
         if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(term)) return;
         var key = $"recent-searches:{userId}";
+        await _db.ListRemoveAsync(key, term);
         await _db.ListLeftPushAsync(key, term);
         await _db.ListTrimAsync(key, 0, 9);
         await _db.KeyExpireAsync(key, TimeSpan.FromDays(7));
+    }
+
+    public async Task<List<string>> GetRecentSearchesAsync(string? userId)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return [];
+        try
+        {
+            var values = await _db.ListRangeAsync($"recent-searches:{userId}", 0, 9);
+            return values.Where(v => !v.IsNullOrEmpty).Select(v => v.ToString()).ToList();
+        }
+        catch
+        {
+            return [];
+        }
     }
 
     public Task InvalidateMovieAsync(string id) => _db.KeyDeleteAsync(["cache:home", $"cache:movie:{id}"]);
@@ -49,6 +79,12 @@ public sealed class CacheService(IConnectionMultiplexer redis)
     public async Task<string?> GetEmailByResetTokenAsync(string token)
     {
         var value = await _db.StringGetAsync($"reset-token:{token}");
+        return value.IsNullOrEmpty ? null : value.ToString();
+    }
+
+    public async Task<string?> ConsumeResetTokenAsync(string token)
+    {
+        var value = await _db.StringGetDeleteAsync($"reset-token:{token}");
         return value.IsNullOrEmpty ? null : value.ToString();
     }
 
@@ -78,6 +114,73 @@ public sealed class CacheService(IConnectionMultiplexer redis)
 
     public Task DeleteRegisterDataAsync(string email) =>
         _db.KeyDeleteAsync($"reg-data:{email.ToLowerInvariant()}");
+
+    public async Task<long> IncrementOtpAttemptsAsync(string type, string email, TimeSpan ttl)
+    {
+        try
+        {
+            var key = $"otp-attempts:{type}:{email.ToLowerInvariant()}";
+            var count = await _db.StringIncrementAsync(key);
+            if (count == 1) await _db.KeyExpireAsync(key, ttl);
+            return count;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    public async Task ResetOtpAttemptsAsync(string type, string email)
+    {
+        try
+        {
+            await _db.KeyDeleteAsync($"otp-attempts:{type}:{email.ToLowerInvariant()}");
+        }
+        catch
+        {
+            // Ignore transient Redis error when clearing attempt counter.
+        }
+    }
+
+    public async Task<long> GetLoginAttemptsAsync(string identity)
+    {
+        try
+        {
+            var val = await _db.StringGetAsync($"login-attempts:{identity.ToLowerInvariant()}");
+            return val.TryParse(out long count) ? count : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    public async Task<long> RecordFailedLoginAsync(string identity)
+    {
+        try
+        {
+            var key = $"login-attempts:{identity.ToLowerInvariant()}";
+            var count = await _db.StringIncrementAsync(key);
+            if (count == 1) await _db.KeyExpireAsync(key, TimeSpan.FromMinutes(15));
+            return count;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    public async Task ResetLoginAttemptsAsync(string identity)
+    {
+        try
+        {
+            await _db.KeyDeleteAsync($"login-attempts:{identity.ToLowerInvariant()}");
+        }
+        catch
+        {
+            // Ignore transient Redis error when clearing login rate limit.
+        }
+    }
 
     public async Task<long> GetOtpCooldownRemainingSecondsAsync(string type, string email)
     {
@@ -110,8 +213,11 @@ public sealed class CacheService(IConnectionMultiplexer redis)
         }
     }
 
-    public async Task<(long KeyCount, string MemoryUsed, List<(string MovieId, double Views)> Leaderboard)> GetRedisStatsAsync()
+    public async Task<(bool Online, long LatencyMs, long KeyCount, string MemoryUsed, List<(string MovieId, double Views)> Leaderboard)> GetRedisStatsAsync()
     {
+        var (online, latencyMs) = await PingAsync();
+        if (!online) return (false, latencyMs, 0, "Offline", []);
+
         try
         {
             var endpoint = redis.GetEndPoints().FirstOrDefault();
@@ -128,17 +234,20 @@ public sealed class CacheService(IConnectionMultiplexer redis)
                         .FirstOrDefault(x => string.Equals(x.Key, "used_memory_human", StringComparison.OrdinalIgnoreCase)).Value;
                     if (!string.IsNullOrWhiteSpace(memVal)) mem = memVal;
                 }
-                catch {}
+                catch
+                {
+                    // Admin commands may be disabled; continue with leaderboard stats.
+                }
             }
 
             var zset = await _db.SortedSetRangeByRankWithScoresAsync("leaderboard:movies", 0, 19, Order.Descending);
             var leaderboard = zset.Select(x => (x.Element.ToString()!, x.Score)).ToList();
 
-            return (count, mem, leaderboard);
+            return (true, latencyMs, count, mem, leaderboard);
         }
         catch
         {
-            return (0, "N/A", []);
+            return (false, latencyMs, 0, "N/A", []);
         }
     }
 
@@ -153,17 +262,28 @@ public sealed class CacheService(IConnectionMultiplexer redis)
         }
     }
 
-    public async Task FlushAllCacheAsync()
+    public async Task<long> ClearCacheKeysAsync()
     {
         try
         {
+            var keys = new List<RedisKey> { "cache:home" };
             var endpoint = redis.GetEndPoints().FirstOrDefault();
             if (endpoint is not null)
             {
                 var server = redis.GetServer(endpoint);
-                await server.FlushDatabaseAsync();
+                await foreach (var key in server.KeysAsync(pattern: "cache:*"))
+                {
+                    keys.Add(key);
+                }
             }
+            var distinct = keys.Distinct().ToArray();
+            return distinct.Length == 0 ? 0 : await _db.KeyDeleteAsync(distinct);
         }
-        catch {}
+        catch
+        {
+            return 0;
+        }
     }
+
+    public Task FlushAllCacheAsync() => ClearCacheKeysAsync();
 }

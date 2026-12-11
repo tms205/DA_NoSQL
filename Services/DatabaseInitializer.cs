@@ -18,14 +18,20 @@ public sealed class DatabaseInitializer(
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         await CreateIndexesAsync(cancellationToken);
-        await cassandra.GetSessionAsync();
-        await using (var session = neo4j.AsyncSession())
+
+        try { await cassandra.GetSessionAsync(); }
+        catch (Exception ex) { logger.LogWarning(ex, "Cassandra chưa sẵn sàng lúc khởi động; hệ thống sẽ tự kết nối lại khi có request."); }
+
+        try
         {
+            await using var session = neo4j.AsyncSession();
             await session.RunAsync("CREATE CONSTRAINT movie_id IF NOT EXISTS FOR (m:Movie) REQUIRE m.id IS UNIQUE");
             await session.RunAsync("CREATE CONSTRAINT user_id IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE");
             await session.RunAsync("CREATE CONSTRAINT genre_name IF NOT EXISTS FOR (g:Genre) REQUIRE g.name IS UNIQUE");
             await session.RunAsync("CREATE CONSTRAINT person_name IF NOT EXISTS FOR (p:Person) REQUIRE p.name IS UNIQUE");
         }
+        catch (Exception ex) { logger.LogWarning(ex, "Neo4j chưa sẵn sàng lúc khởi động."); }
+
         await SeedAsync(cancellationToken);
         logger.LogInformation("VietFilm database initialization completed");
     }
@@ -46,6 +52,8 @@ public sealed class DatabaseInitializer(
                     Weights = new BsonDocument { { "title", 10 }, { "director", 5 }, { "cast.name", 4 }, { "summary", 1 } }
                 }),
             new CreateIndexModel<Movie>(Builders<Movie>.IndexKeys.Ascending(x => x.Published).Descending(x => x.CreatedAt)),
+            new CreateIndexModel<Movie>(Builders<Movie>.IndexKeys.Ascending(x => x.Published).Descending(x => x.AverageRating).Descending(x => x.ReviewCount)),
+            new CreateIndexModel<Movie>(Builders<Movie>.IndexKeys.Ascending(x => x.Published).Descending(x => x.ViewCount)),
             new CreateIndexModel<Movie>(Builders<Movie>.IndexKeys.Ascending(x => x.Published).Ascending(x => x.ReleaseYear).Ascending(x => x.Type).Ascending(x => x.Genres))
         ], cancellationToken: ct);
         await db.Users.Indexes.CreateManyAsync([
@@ -104,12 +112,20 @@ public sealed class DatabaseInitializer(
     private async Task SeedAsync(CancellationToken ct)
     {
         var settings = options.Value;
-        var admin = await UpsertUserAsync(settings.AdminEmail, "admin", "Quản trị VietFilm", settings.AdminPassword, "admin", ct);
+        var admin = await EnsureUserAsync(settings.AdminEmail, "admin", "Quản trị VietFilm", settings.AdminPassword, "admin", ct);
+
+        // Only run full sample seeding when the movies collection is empty so restarts never overwrite user edits or restored backups.
+        var existingMovies = await db.Movies.CountDocumentsAsync(Builders<Movie>.Filter.Empty, cancellationToken: ct);
+        if (existingMovies > 0)
+        {
+            logger.LogInformation("Đã có {Count} phim trong MongoDB; bỏ qua bước seed dữ liệu mẫu.", existingMovies);
+            return;
+        }
 
         var users = new List<User>();
         foreach (var u in SampleUsers)
         {
-            var user = await UpsertUserAsync(u.Email, u.Username, u.FullName, "User@123", "user", ct);
+            var user = await EnsureUserAsync(u.Email, u.Username, u.FullName, "User@123", "user", ct);
             users.Add(user);
         }
 
@@ -117,19 +133,20 @@ public sealed class DatabaseInitializer(
         using var scope = scopeFactory.CreateScope();
         var graph = scope.ServiceProvider.GetRequiredService<GraphService>();
         var movieService = scope.ServiceProvider.GetRequiredService<MovieService>();
+        var activity = scope.ServiceProvider.GetRequiredService<ActivityService>();
+        var cache = scope.ServiceProvider.GetRequiredService<CacheService>();
         var savedMovies = new List<Movie>();
 
-        foreach (var movie in samples)
+        for (int i = 0; i < samples.Count; i++)
         {
-            var update = Builders<Movie>.Update
-                .Set(x => x.Title, movie.Title).Set(x => x.Summary, movie.Summary).Set(x => x.ReleaseYear, movie.ReleaseYear)
-                .Set(x => x.RuntimeMinutes, movie.RuntimeMinutes).Set(x => x.Type, movie.Type).Set(x => x.Genres, movie.Genres)
-                .Set(x => x.Director, movie.Director).Set(x => x.Cast, movie.Cast).Set(x => x.PosterUrl, movie.PosterUrl)
-                .Set(x => x.BannerUrl, movie.BannerUrl).Set(x => x.TrailerUrl, movie.TrailerUrl).Set(x => x.Published, true)
-                .Set(x => x.UpdatedAt, DateTime.UtcNow).SetOnInsert(x => x.CreatedAt, DateTime.UtcNow);
-            var saved = await db.Movies.FindOneAndUpdateAsync(x => x.Slug == movie.Slug, update, new FindOneAndUpdateOptions<Movie> { IsUpsert = true, ReturnDocument = ReturnDocument.After }, ct);
-            savedMovies.Add(saved);
-            await graph.SyncMovieAsync(saved);
+            var movie = samples[i];
+            movie.ViewCount = 120 + (samples.Count - i) * 35;
+            movie.CreatedAt = DateTime.UtcNow.AddDays(-(samples.Count - i));
+            movie.UpdatedAt = movie.CreatedAt;
+            await db.Movies.InsertOneAsync(movie, cancellationToken: ct);
+            savedMovies.Add(movie);
+            try { await graph.SyncMovieAsync(movie); }
+            catch (Exception ex) { logger.LogWarning(ex, "Không thể đồng bộ phim mẫu {Slug} sang Neo4j", movie.Slug); }
         }
 
         // Seed 200 diverse reviews distributed across all 18 movies
@@ -141,7 +158,6 @@ public sealed class DatabaseInitializer(
         {
             var movie = savedMovies[m];
             var mOid = ObjectId.Parse(movie.Id);
-            // 18 movies: 16 movies get 11 reviews, 2 movies get 12 reviews -> 16*11 + 2*12 = 200 reviews
             int countForMovie = (m < 2) ? 12 : 11;
 
             for (int k = 0; k < countForMovie; k++)
@@ -150,7 +166,6 @@ public sealed class DatabaseInitializer(
                 var user = users[uIdx];
                 var uOid = ObjectId.Parse(user.Id);
 
-                // Rating distribution
                 int rating = ((m * 3 + uIdx * 7) % 5) switch
                 {
                     0 => 5,
@@ -161,7 +176,6 @@ public sealed class DatabaseInitializer(
                 };
                 if ((m * 5 + uIdx) % 19 == 0) rating = 2;
 
-                // Status distribution (mostly approved, some pending and hidden)
                 string status;
                 ObjectId? modBy = null;
                 DateTime? modAt = null;
@@ -201,28 +215,58 @@ public sealed class DatabaseInitializer(
                     new UpdateOptions { IsUpsert = true },
                     ct);
 
-                await graph.RecordPreferenceAsync(user.Id, movie.Id, "RATED");
+                if (status == "approved")
+                {
+                    try { await graph.RecordPreferenceAsync(user.Id, movie.Id, "RATED", rating); }
+                    catch (Exception ex) { logger.LogWarning(ex, "Không thể ghi RATED mẫu vào Neo4j"); }
+                }
                 reviewIndex++;
             }
 
-            // Give some favorite likes to users
-            int favUserIdx = (m * 2) % users.Count;
-            var favUser = users[favUserIdx];
-            await db.Users.UpdateOneAsync(x => x.Id == favUser.Id, Builders<User>.Update.AddToSet(x => x.FavoriteMovieIds, mOid), cancellationToken: ct);
-            await graph.RecordPreferenceAsync(favUser.Id, movie.Id, "LIKES");
+            // Give favorite likes to multiple users so 4-hop peer collaborative filtering has rich signal
+            for (int f = 0; f < 3; f++)
+            {
+                int favUserIdx = (m * 2 + f) % users.Count;
+                var favUser = users[favUserIdx];
+                await db.Users.UpdateOneAsync(x => x.Id == favUser.Id, Builders<User>.Update.AddToSet(x => x.FavoriteMovieIds, mOid), cancellationToken: ct);
+                try { await graph.RecordPreferenceAsync(favUser.Id, movie.Id, "LIKES"); }
+                catch (Exception ex) { logger.LogWarning(ex, "Không thể ghi LIKES mẫu vào Neo4j"); }
+            }
 
             await movieService.RecalculateRatingAsync(mOid);
+
+            // Seed initial Cassandra view & activity logs over recent 5 days
+            var seedUser = users[m % users.Count];
+            await activity.LogMovieViewAsync(seedUser.Id, movie.Id, now.AddDays(-(m % 5)).AddHours(-(m % 6)));
         }
 
-        await scope.ServiceProvider.GetRequiredService<CacheService>().InvalidateHomeAsync();
+        await activity.LogAsync(users[0].Id, "LOGIN", metadata: new { source = "seed" }, timestamp: now.AddMinutes(-30));
+        try
+        {
+            await cache.SyncLeaderboardAsync(savedMovies.Select(x => (x.Id, x.ViewCount)));
+            await cache.InvalidateHomeAsync();
+        }
+        catch (Exception ex) { logger.LogWarning(ex, "Không thể đồng bộ leaderboard mẫu vào Redis"); }
     }
 
-    private async Task<User> UpsertUserAsync(string email, string username, string name, string password, string role, CancellationToken ct)
+    private async Task<User> EnsureUserAsync(string email, string username, string name, string password, string role, CancellationToken ct)
     {
-        var current = await db.Users.Find(x => x.Email == email).FirstOrDefaultAsync(ct);
-        var update = Builders<User>.Update.Set(x => x.Username, username).Set(x => x.FullName, name).Set(x => x.Role, role).Set(x => x.Status, "active").Set(x => x.UpdatedAt, DateTime.UtcNow);
-        if (current is null) update = update.Set(x => x.PasswordHash, BCrypt.Net.BCrypt.HashPassword(password, 12)).SetOnInsert(x => x.CreatedAt, DateTime.UtcNow);
-        return await db.Users.FindOneAndUpdateAsync(x => x.Email == email, update, new FindOneAndUpdateOptions<User> { IsUpsert = true, ReturnDocument = ReturnDocument.After }, ct);
+        var current = await db.Users.Find(x => x.Email == email || x.Username == username).FirstOrDefaultAsync(ct);
+        if (current is not null) return current;
+
+        var user = new User
+        {
+            Username = username,
+            Email = email,
+            FullName = name,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(password, 12),
+            Role = role,
+            Status = "active",
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+        await db.Users.InsertOneAsync(user, cancellationToken: ct);
+        return user;
     }
 
     private static List<Movie> SampleMovies() =>

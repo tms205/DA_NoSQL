@@ -121,7 +121,7 @@
 
             <label>
               Hoặc dùng đường dẫn ảnh (URL)
-              <input name="avatarUrl" id="avatarUrlInput" value="@Model.User.AvatarUrl" type="url" placeholder="https://..." />
+              <input name="avatarUrl" id="avatarUrlInput" value="@Model.User.AvatarUrl" type="text" placeholder="https://... hoặc /uploads/avatars/..." />
             </label>
 
             <label>
@@ -191,21 +191,96 @@
 
   </div>
 
-  <div>
-    <h2>Phim yêu thích</h2>
-    @if (Model.Favorites.Count == 0)
-    {
-      <p class="empty-inline">Bạn chưa lưu phim nào vào danh sách yêu thích.</p>
-    }
-    else
-    {
-      <div class="movie-grid small-grid">
-        @foreach (var movie in Model.Favorites)
-        {
-          <partial name="_MovieCard" model="movie" />
-        }
-      </div>
-    }
+  <div style="display:flex;flex-direction:column;gap:32px">
+    <div>
+      <h2>Phim yêu thích</h2>
+      @if (Model.Favorites.Count == 0)
+      {
+        <p class="empty-inline">Bạn chưa lưu phim nào vào danh sách yêu thích.</p>
+      }
+      else
+      {
+        <div class="movie-grid small-grid">
+          @foreach (var movie in Model.Favorites)
+          {
+            <partial name="_MovieCard" model="movie" />
+          }
+        </div>
+      }
+    </div>
+
+    <div>
+      <h2>Đánh giá của tôi (@Model.Reviews.Count)</h2>
+      @if (Model.Reviews.Count == 0)
+      {
+        <p class="empty-inline">Bạn chưa viết đánh giá nào.</p>
+      }
+      else
+      {
+        <div class="review-admin-list">
+          @foreach (var item in Model.Reviews)
+          {
+            <article class="panel">
+              <div class="review-head">
+                <div>
+                  @if (item.Movie is not null)
+                  {
+                    <a href="/phim/@item.Movie.Slug"><strong>@item.Movie.Title</strong></a>
+                  }
+                  else
+                  {
+                    <strong>Phim đã xóa</strong>
+                  }
+                  <span> · ★ @item.Review.Rating/5</span>
+                </div>
+                <span class="badge @item.Review.Status">@(item.Review.Status == "approved" ? "Đã duyệt" : item.Review.Status == "pending" ? "Chờ duyệt" : "Đã ẩn")</span>
+              </div>
+              @if (!string.IsNullOrWhiteSpace(item.Review.Title)) { <h3>@item.Review.Title</h3> }
+              <p>@item.Review.Content</p>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">
+                <small style="color:var(--muted)">@item.Review.UpdatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small>
+                <form action="/danh-gia/@item.Review.Id/xoa" method="post" data-confirm="Bạn chắc chắn muốn xóa đánh giá này?" style="margin:0">
+                  @Html.AntiForgeryToken()
+                  <button class="link-button danger">Xóa đánh giá</button>
+                </form>
+              </div>
+            </article>
+          }
+        </div>
+      }
+    </div>
+
+    <div>
+      <h2>Lịch sử hoạt động 7 ngày qua <small style="font-size:13px;color:var(--muted);font-weight:400">(Cassandra)</small></h2>
+      @if (Model.RecentActivities.Count == 0)
+      {
+        <p class="empty-inline">Chưa có lịch sử hoạt động được ghi nhận trong 7 ngày gần đây.</p>
+      }
+      else
+      {
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Thời gian</th>
+                <th>Hành động</th>
+                <th>Chi tiết</th>
+              </tr>
+            </thead>
+            <tbody>
+              @foreach (var act in Model.RecentActivities)
+              {
+                <tr>
+                  <td style="font-size:12px;color:var(--muted);white-space:nowrap">@act.EventTime.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
+                  <td><span class="badge @(act.Action == "VIEW_MOVIE" ? "approved" : "pending")" style="font-family:monospace;font-size:11px">@act.Action</span></td>
+                  <td style="font-size:13px">@(!string.IsNullOrWhiteSpace(act.MovieTitle) ? act.MovieTitle : "—")</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
   </div>
 </section>
 

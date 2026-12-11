@@ -12,6 +12,20 @@ public static partial class TextHelper
         return clean.Length <= maxLength ? clean : clean[..maxLength];
     }
 
+    public static string CleanUrl(string? value, int maxLength = 1000)
+    {
+        var clean = Clean(value, maxLength);
+        if (string.IsNullOrWhiteSpace(clean)) return "";
+        if (clean.StartsWith('/') && !clean.StartsWith("//")) return clean;
+        if (Uri.TryCreate(clean, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            return clean;
+        }
+        return "";
+    }
+
     public static List<string> ParseList(string? value) => (value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     public static string Slugify(string value)

@@ -1,7 +1,9 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using Neo4j.Driver;
 using StackExchange.Redis;
@@ -13,6 +15,7 @@ builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 
 
 builder.Services.Configure<DatabaseSettings>(builder.Configuration.GetSection("Databases"));
 builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("EmailSettings"));
+builder.Services.Configure<EmailSettings>(settings => settings.ApplySmtpOverrides(builder.Configuration));
 var keyDirectory = builder.Configuration["DataProtection:KeyPath"] ?? Path.Combine(builder.Environment.ContentRootPath, ".keys");
 Directory.CreateDirectory(keyDirectory);
 builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keyDirectory)).SetApplicationName("VietFilm");
@@ -27,6 +30,8 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
     var settings = sp.GetRequiredService<IOptions<DatabaseSettings>>().Value;
     var config = ConfigurationOptions.Parse(settings.RedisConnection);
     config.AllowAdmin = true;
+    config.AbortOnConnectFail = false;
+    config.ConnectTimeout = 3000;
     return ConnectionMultiplexer.Connect(config);
 });
 builder.Services.AddSingleton<IDriver>(sp =>
@@ -53,6 +58,36 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Cookie.SameSite = SameSiteMode.Lax;
         options.ExpireTimeSpan = TimeSpan.FromDays(7);
         options.SlidingExpiration = true;
+        options.Events = new CookieAuthenticationEvents
+        {
+            OnValidatePrincipal = async context =>
+            {
+                var userId = context.Principal?.FindFirst("id")?.Value;
+                if (string.IsNullOrWhiteSpace(userId) || !ObjectId.TryParse(userId, out _))
+                {
+                    context.RejectPrincipal();
+                    await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                    return;
+                }
+
+                try
+                {
+                    var db = context.HttpContext.RequestServices.GetRequiredService<MongoContext>();
+                    var user = await db.Users.Find(x => x.Id == userId)
+                        .Project(x => new { x.Status, x.Role })
+                        .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+                    if (user is null || user.Status != "active")
+                    {
+                        context.RejectPrincipal();
+                        await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                    }
+                }
+                catch
+                {
+                    // Allow request to proceed cleanly if MongoDB check transiently fails.
+                }
+            }
+        };
     });
 builder.Services.AddAuthorization();
 builder.Services.AddControllersWithViews(options =>
@@ -68,6 +103,13 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    ctx.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
+    ctx.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    await next();
+});
 app.UseStaticFiles();
 app.UseRouting();
 app.UseAuthentication();

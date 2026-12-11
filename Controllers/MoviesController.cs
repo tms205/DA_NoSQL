@@ -14,8 +14,9 @@ public sealed class MoviesController(MongoContext db, MovieService movies, Cache
     [HttpGet("phim")]
     public async Task<IActionResult> Index(string? q, string? genre, int? year, string? sort, int page = 1)
     {
-        var model = await movies.ListAsync(q, genre, year, sort, page);
-        if (!string.IsNullOrWhiteSpace(q)) await SafeAsync(() => cache.RememberSearchAsync(User.FindFirst("id")?.Value, TextHelper.Clean(q, 100)));
+        var userId = User.FindFirst("id")?.Value;
+        if (!string.IsNullOrWhiteSpace(q)) await SafeAsync(() => cache.RememberSearchAsync(userId, TextHelper.Clean(q, 100)));
+        var model = await movies.ListAsync(q, genre, year, sort, page, userId);
         return View(model);
     }
 
@@ -64,8 +65,9 @@ public sealed class MoviesController(MongoContext db, MovieService movies, Cache
         var update = Builders<Review>.Update.Set(x => x.Rating, rating).Set(x => x.Title, TextHelper.Clean(title, 120)).Set(x => x.Content, content)
             .Set(x => x.Status, "pending").Set(x => x.ModeratedBy, null).Set(x => x.ModeratedAt, null).Set(x => x.UpdatedAt, DateTime.UtcNow).SetOnInsert(x => x.CreatedAt, DateTime.UtcNow);
         await db.Reviews.UpdateOneAsync(x => x.MovieId == movieId && x.UserId == userId, update, new UpdateOptions { IsUpsert = true });
-        await activity.LogAsync(userId.ToString(), "SUBMIT_REVIEW", id);
-        await SafeAsync(() => graph.RecordPreferenceAsync(userId.ToString(), id, "RATED"));
+        await movies.RecalculateRatingAsync(movieId);
+        await activity.LogAsync(userId.ToString(), "SUBMIT_REVIEW", id, new { rating });
+        await SafeAsync(() => graph.RecordPreferenceAsync(userId.ToString(), id, "RATED", rating));
         TempData["FlashType"] = "success"; TempData["FlashMessage"] = "Đánh giá đã gửi và đang chờ quản trị viên duyệt.";
         return Redirect($"/phim/{movie.Slug}");
     }
@@ -74,8 +76,13 @@ public sealed class MoviesController(MongoContext db, MovieService movies, Cache
     public async Task<IActionResult> DeleteReview(string id)
     {
         if (!ObjectId.TryParse(id, out _)) return Redirect("/tai-khoan");
-        var review = await db.Reviews.FindOneAndDeleteAsync(x => x.Id == id && x.UserId == ObjectId.Parse(User.FindFirst("id")!.Value));
-        if (review is not null) await movies.RecalculateRatingAsync(review.MovieId);
+        var userId = User.FindFirst("id")!.Value;
+        var review = await db.Reviews.FindOneAndDeleteAsync(x => x.Id == id && x.UserId == ObjectId.Parse(userId));
+        if (review is not null)
+        {
+            await movies.RecalculateRatingAsync(review.MovieId);
+            await SafeAsync(() => graph.RemoveRatingAsync(userId, review.MovieId.ToString()));
+        }
         TempData["FlashType"] = "success"; TempData["FlashMessage"] = "Đã xóa đánh giá.";
         return Redirect("/tai-khoan");
     }

@@ -18,7 +18,7 @@ public sealed class EmailService(IOptions<EmailSettings> options, ILogger<EmailS
         if (!IsConfigured)
         {
             throw new InvalidOperationException(
-                "Dịch vụ gửi email chưa được cấu hình. Vui lòng đặt SMTP_EMAIL và SMTP_APP_PASSWORD trong file .env cục bộ."
+                "Dịch vụ gửi email chưa được cấu hình. Vui lòng đặt EmailSettings:SenderEmail và EmailSettings:SenderPassword trong appsettings.json, hoặc SMTP_EMAIL và SMTP_APP_PASSWORD trong file .env khi chạy Docker Compose."
             );
         }
 
@@ -100,7 +100,7 @@ public sealed class EmailService(IOptions<EmailSettings> options, ILogger<EmailS
         if (!IsConfigured)
         {
             throw new InvalidOperationException(
-                "Dịch vụ gửi email chưa được cấu hình. Vui lòng đặt SMTP_EMAIL và SMTP_APP_PASSWORD trong file .env cục bộ."
+                "Dịch vụ gửi email chưa được cấu hình. Vui lòng đặt EmailSettings:SenderEmail và EmailSettings:SenderPassword trong appsettings.json, hoặc SMTP_EMAIL và SMTP_APP_PASSWORD trong file .env khi chạy Docker Compose."
             );
         }
 

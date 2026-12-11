@@ -6,6 +6,7 @@
   var poster = string.IsNullOrWhiteSpace(movie.PosterUrl) ? $"/media/poster/{movie.Slug}.svg" : movie.PosterUrl;
   var banner = string.IsNullOrWhiteSpace(movie.BannerUrl) ? $"/media/banner/{movie.Slug}.svg" : movie.BannerUrl;
   var trailerId = YouTubeHelper.GetVideoId(movie.TrailerUrl);
+  var safeTrailerUrl = TextHelper.CleanUrl(movie.TrailerUrl);
   var trailerEmbedUrl = trailerId is null ? null : $"https://www.youtube.com/embed/{trailerId}?rel=0";
 }
 
@@ -20,7 +21,7 @@
     <p><strong>Diễn viên:</strong> @(movie.Cast.Count > 0 ? string.Join(", ", movie.Cast.Select(x => x.Name)) : "Đang cập nhật")</p>
     <div class="actions">
       @if (trailerEmbedUrl is not null) { <a class="button" href="#trailer">▶ Xem trailer</a> }
-      else if (!string.IsNullOrWhiteSpace(movie.TrailerUrl)) { <a class="button" href="@movie.TrailerUrl" target="_blank" rel="noreferrer">Xem trailer</a> }
+      else if (!string.IsNullOrWhiteSpace(safeTrailerUrl)) { <a class="button" href="@safeTrailerUrl" target="_blank" rel="noreferrer">Xem trailer</a> }
       @if (User.Identity?.IsAuthenticated == true)
       {
         <form action="/phim/@movie.Id/yeu-thich" method="post">@Html.AntiForgeryToken()<button class="button secondary">@(Model.IsFavorite ? "Bỏ yêu thích" : "♡ Yêu thích")</button></form>
@@ -64,7 +65,7 @@
           }
           else
           {
-            @((item.User?.FullName ?? "K")[0])
+            @(!string.IsNullOrWhiteSpace(item.User?.FullName) ? item.User.FullName.Trim()[0] : 'K')
           }
         </div>
         <div>
@@ -79,7 +80,43 @@
   <aside>
     @if (User.Identity?.IsAuthenticated == true)
     {
-      <form class="review-form" action="/phim/@movie.Id/danh-gia" method="post">@Html.AntiForgeryToken()<h2>Viết đánh giá</h2><label>Số sao<select name="rating"><option value="5">5 - Xuất sắc</option><option value="4">4 - Rất hay</option><option value="3">3 - Khá</option><option value="2">2 - Trung bình</option><option value="1">1 - Chưa tốt</option></select></label><label>Tiêu đề<input name="title" maxlength="120" /></label><label>Nội dung<textarea name="content" rows="6" minlength="3" maxlength="2000" required></textarea></label><button class="button">Gửi đánh giá</button></form>
+      var existing = Model.UserReview;
+      var currentRating = existing?.Rating ?? 5;
+      <form class="review-form" action="/phim/@movie.Id/danh-gia" method="post">
+        @Html.AntiForgeryToken()
+        <h2>@(existing is null ? "Viết đánh giá" : "Cập nhật đánh giá của bạn")</h2>
+        @if (existing is not null)
+        {
+          <p style="font-size:13px;color:var(--muted);margin:0 0 10px">
+            Trạng thái hiện tại: <span class="badge @existing.Status">@(existing.Status == "approved" ? "Đã duyệt" : existing.Status == "pending" ? "Chờ duyệt" : "Đã ẩn")</span>
+          </p>
+        }
+        <label>Số sao
+          <select name="rating">
+            <option value="5" selected="@(currentRating == 5)">5 - Xuất sắc</option>
+            <option value="4" selected="@(currentRating == 4)">4 - Rất hay</option>
+            <option value="3" selected="@(currentRating == 3)">3 - Khá</option>
+            <option value="2" selected="@(currentRating == 2)">2 - Trung bình</option>
+            <option value="1" selected="@(currentRating == 1)">1 - Chưa tốt</option>
+          </select>
+        </label>
+        <label>Tiêu đề<input name="title" maxlength="120" value="@existing?.Title" /></label>
+        <label>Nội dung<textarea name="content" rows="6" minlength="3" maxlength="2000" required>@existing?.Content</textarea></label>
+        <button class="button">@(existing is null ? "Gửi đánh giá" : "Lưu thay đổi")</button>
+      </form>
+      @if (Model.DailyViews.Any(x => x.Views > 0))
+      {
+        var maxV = Math.Max(1, Model.DailyViews.Max(x => x.Views));
+        <div class="panel" style="margin-top:18px">
+          <h3 style="margin:0 0 12px;font-size:15px">Lượt xem 7 ngày qua (Cassandra)</h3>
+          <div class="bar-chart">
+            @foreach (var day in Model.DailyViews)
+            {
+              <div><span>@day.DateLabel</span><i style="width:@(day.Views * 100 / maxV)%"></i><b>@day.Views</b></div>
+            }
+          </div>
+        </div>
+      }
     }
     else
     {

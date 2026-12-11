@@ -2,6 +2,13 @@
     ViewData["Title"] = "Giám sát & Thống kê NoSQL";
     var cassandraLogs = ViewBag.CassandraLogs as List<VietFilm.Models.EnrichedActivityLog> ?? [];
     var redisLeaderboard = ViewBag.RedisLeaderboard as List<(string Movie, double Score)> ?? [];
+    var mongoOnline = ViewBag.MongoOnline is true;
+    var redisOnline = ViewBag.RedisOnline is true;
+    var cassandraOnline = ViewBag.CassandraOnline is true;
+    var graphOnline = ViewBag.GraphOnline is true;
+    var knownActions = ViewBag.KnownActions as string[] ?? [];
+    var selectedMonth = ViewBag.SelectedMonth as string ?? DateTime.UtcNow.ToString("yyyy-MM");
+    var selectedAction = ViewBag.SelectedAction as string ?? "";
 }
 
 <div class="admin-shell">
@@ -12,11 +19,11 @@
         <p class="eyebrow">Polyglot Persistence • 4 CSDL NoSQL</p>
         <h1>Giám sát & Thống kê NoSQL</h1>
       </div>
-      <form action="/admin/he-thong/xoa-cache" method="post" style="margin:0" onsubmit="return confirm('Bạn có chắc chắn muốn làm sạch toàn bộ bộ nhớ đệm Redis? Trình duyệt sẽ tải lại dữ liệu mới từ MongoDB.')">
+      <form action="/admin/he-thong/xoa-cache" method="post" style="margin:0" onsubmit="return confirm('Xóa các key cache:* trên Redis? OTP đang chờ và bảng xếp hạng vẫn được giữ nguyên.')">
         @Html.AntiForgeryToken()
-        <button class="button secondary" style="display:inline-flex;align-items:center;gap:8px" title="Xóa toàn bộ cache trang chủ và session tạm trong Redis">
+        <button class="button secondary" style="display:inline-flex;align-items:center;gap:8px" title="Chỉ xóa các key cache:* trên Redis, bảo toàn OTP, token và bảng xếp hạng">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-          Làm sạch Redis Cache (Flush)
+          Làm sạch Redis Cache (cache:*)
         </button>
       </form>
     </div>
@@ -28,7 +35,7 @@
       <article style="border-top:3px solid #13aa52">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
           <span style="font-weight:700;color:#13aa52;font-size:12px;text-transform:uppercase">MongoDB (Document)</span>
-          <span class="badge approved" style="font-size:11px">Online</span>
+          <span class="badge @(mongoOnline ? "approved" : "hidden")" style="font-size:11px">@(mongoOnline ? $"Online ({ViewBag.MongoLatency} ms)" : "Offline")</span>
         </div>
         <strong style="font-size:26px">@ViewBag.MongoMovies <span style="font-size:14px;color:var(--muted);font-weight:400">phim</span></strong>
         <span style="font-size:12px;color:var(--muted);display:block;margin-top:4px">
@@ -40,7 +47,7 @@
       <article style="border-top:3px solid #e63946">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
           <span style="font-weight:700;color:#e63946;font-size:12px;text-transform:uppercase">Redis (In-Memory)</span>
-          <span class="badge approved" style="font-size:11px">Online</span>
+          <span class="badge @(redisOnline ? "approved" : "hidden")" style="font-size:11px">@(redisOnline ? $"Online ({ViewBag.RedisLatency} ms)" : "Offline")</span>
         </div>
         <strong style="font-size:26px">@ViewBag.RedisKeys <span style="font-size:14px;color:var(--muted);font-weight:400">keys</span></strong>
         <span style="font-size:12px;color:var(--muted);display:block;margin-top:4px">
@@ -52,11 +59,11 @@
       <article style="border-top:3px solid #3080c0">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
           <span style="font-weight:700;color:#3080c0;font-size:12px;text-transform:uppercase">Cassandra (Column)</span>
-          <span class="badge approved" style="font-size:11px">Online</span>
+          <span class="badge @(cassandraOnline ? "approved" : "hidden")" style="font-size:11px">@(cassandraOnline ? $"Online ({ViewBag.CassandraLatency} ms)" : "Offline")</span>
         </div>
-        <strong style="font-size:26px">Time-Series</strong>
+        <strong style="font-size:26px">@cassandraLogs.Count <span style="font-size:14px;color:var(--muted);font-weight:400">sự kiện</span></strong>
         <span style="font-size:12px;color:var(--muted);display:block;margin-top:4px">
-          Big Data Activity Logs & View Stats
+          Time-Series • Partition Key (month, action)
         </span>
       </article>
 
@@ -64,7 +71,7 @@
       <article style="border-top:3px solid #008cc1">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
           <span style="font-weight:700;color:#008cc1;font-size:12px;text-transform:uppercase">Neo4j (Graph)</span>
-          <span class="badge approved" style="font-size:11px">Online</span>
+          <span class="badge @(graphOnline ? "approved" : "hidden")" style="font-size:11px">@(graphOnline ? $"Online ({ViewBag.GraphLatency} ms)" : "Offline")</span>
         </div>
         <strong style="font-size:26px">@ViewBag.GraphNodes <span style="font-size:14px;color:var(--muted);font-weight:400">nodes</span></strong>
         <span style="font-size:12px;color:var(--muted);display:block;margin-top:4px">
@@ -81,10 +88,21 @@
       <div>
         <div class="section-heading" style="margin-bottom:14px">
           <div>
-            <h2 style="font-size:20px;margin:0">Nhật ký hoạt động thời gian thực (Cassandra Logs)</h2>
-            <p style="color:var(--muted);font-size:13px;margin:3px 0 0">Truy vấn trực tiếp từ bảng <code>vietfilm.activity_by_month</code> (Clustering Key theo thời gian giảm dần).</p>
+            <h2 style="font-size:20px;margin:0">Nhật ký hoạt động (Cassandra Logs)</h2>
+            <p style="color:var(--muted);font-size:13px;margin:3px 0 0">Truy vấn đúng Partition Key <code>(month, action)</code> trên bảng <code>vietfilm.activity_by_month</code> (không dùng <code>ALLOW FILTERING</code>).</p>
           </div>
         </div>
+        <form method="get" action="/admin/he-thong" style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+          <input type="month" name="month" value="@selectedMonth" style="border:1px solid var(--line);border-radius:8px;background:var(--panel);color:#fff;padding:8px 12px" />
+          <select name="actionFilter" style="border:1px solid var(--line);border-radius:8px;background:var(--panel);color:#fff;padding:8px 12px">
+            <option value="">Tất cả hành động</option>
+            @foreach (var act in knownActions)
+            {
+              <option value="@act" selected="@(act == selectedAction)">@act</option>
+            }
+          </select>
+          <button class="button small">Lọc nhật ký</button>
+        </form>
 
         <div class="table-wrap">
           <table>
@@ -111,7 +129,7 @@
                 {
                   <tr>
                     <td style="font-size:12px;white-space:nowrap;color:var(--muted)">
-                      @log.EventTime.ToString("dd/MM/yyyy HH:mm:ss")
+                      @log.EventTime.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss")
                     </td>
                     <td>
                       <span class="badge @(log.Action == "VIEW_MOVIE" ? "approved" : log.Action == "LOGIN" ? "pending" : "hidden")" style="font-family:monospace;font-size:11px">

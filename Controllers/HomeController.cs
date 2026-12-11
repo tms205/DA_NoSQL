@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using VietFilm.Infrastructure;
@@ -7,7 +6,13 @@ using VietFilm.ViewModels;
 
 namespace VietFilm.Controllers;
 
-public sealed class HomeController(MongoContext db, MovieService movies, CacheService cache, ILogger<HomeController> logger) : Controller
+public sealed class HomeController(
+    MongoContext db,
+    MovieService movies,
+    CacheService cache,
+    GraphService graph,
+    ActivityService activity,
+    ILogger<HomeController> logger) : Controller
 {
     [HttpGet("/")]
     public async Task<IActionResult> Index()
@@ -26,13 +31,33 @@ public sealed class HomeController(MongoContext db, MovieService movies, CacheSe
             catch (Exception ex) { logger.LogWarning(ex, "Không thể ghi cache trang chủ"); }
         }
 
-        var recommendedTask = movies.RecommendationsAsync(User.FindFirst("id")?.Value);
-        await recommendedTask;
-        return View(new HomeViewModel { Featured = publicData.Featured, Latest = publicData.Latest, Recommended = recommendedTask.Result });
+        var recommended = await movies.RecommendationsAsync(User.FindFirst("id")?.Value);
+        return View(new HomeViewModel { Featured = publicData.Featured, Latest = publicData.Latest, Recommended = recommended });
     }
 
     [HttpGet("health"), IgnoreAntiforgeryToken]
-    public IActionResult Health() => Json(new { status = "ok", time = DateTime.UtcNow });
+    public async Task<IActionResult> Health()
+    {
+        var mongoTask = db.PingAsync(HttpContext.RequestAborted);
+        var redisTask = cache.PingAsync();
+        var cassandraTask = activity.PingAsync();
+        var neo4jTask = graph.PingAsync();
+        await Task.WhenAll(mongoTask, redisTask, cassandraTask, neo4jTask);
+
+        var allOnline = mongoTask.Result.Online && redisTask.Result.Online && cassandraTask.Result.Online && neo4jTask.Result.Online;
+        return Json(new
+        {
+            status = allOnline ? "ok" : "degraded",
+            time = DateTime.UtcNow,
+            databases = new
+            {
+                mongodb = new { online = mongoTask.Result.Online, latencyMs = mongoTask.Result.LatencyMs },
+                redis = new { online = redisTask.Result.Online, latencyMs = redisTask.Result.LatencyMs },
+                cassandra = new { online = cassandraTask.Result.Online, latencyMs = cassandraTask.Result.LatencyMs },
+                neo4j = new { online = neo4jTask.Result.Online, latencyMs = neo4jTask.Result.LatencyMs }
+            }
+        });
+    }
 
     [HttpGet("loi/{statusCode:int}")]
     public IActionResult Error(int statusCode)

@@ -37,7 +37,7 @@ VietFilm là website giới thiệu, tìm kiếm, đánh giá và gợi ý phim 
    Copy-Item .env.example .env
    ```
 
-   File `.env` chỉ dùng trên máy cá nhân và đã được loại khỏi Git. SMTP là tùy chọn; không cấu hình SMTP thì các chức năng gửi OTP qua email sẽ không hoạt động.
+   File `.env` chỉ dùng trên máy cá nhân và đã được loại khỏi Git. Để gửi OTP, đặt `SMTP_EMAIL` và `SMTP_APP_PASSWORD` trong `.env`, hoặc cấu hình `EmailSettings:SenderEmail` và `EmailSettings:SenderPassword` trong `appsettings.json`. Các biến SMTP có giá trị sẽ được ưu tiên; biến để trống không ghi đè cấu hình trong `appsettings.json`. Với Gmail, dùng mật khẩu ứng dụng (App Password). Khi đổi `appsettings.json`, chạy lại `docker compose up --build -d app` để cập nhật container.
 
 2. Khởi động toàn bộ hệ thống:
 

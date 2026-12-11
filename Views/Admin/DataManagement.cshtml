@@ -80,10 +80,10 @@
       <div style="display:flex;gap:10px;align-items:center">
         <form action="/admin/du-lieu/nhap-phim" method="post" enctype="multipart/form-data" style="margin:0;display:inline-flex;align-items:center">
           @Html.AntiForgeryToken()
-          <label class="button secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px" title="Tải file .json sao lưu từ máy tính để khôi phục">
+          <label class="button secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px" title="Tải file .json từ máy tính để nhập/cập nhật phim theo slug">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-            Khôi phục từ file tải lên
-            <input type="file" name="jsonFile" accept=".json,application/json" required onchange="if(confirm('Khôi phục dữ liệu từ tệp sao lưu này? Dữ liệu hiện tại sẽ được cập nhật.')) this.form.submit()" style="display:none" />
+            Nhập / trộn từ file JSON
+            <input type="file" name="jsonFile" accept=".json,application/json" required onchange="if(confirm('Nhập và cập nhật dữ liệu phim theo slug từ tệp JSON này?')) this.form.submit()" style="display:none" />
           </label>
         </form>
         <form action="/admin/du-lieu/sao-luu" method="post" style="margin:0">

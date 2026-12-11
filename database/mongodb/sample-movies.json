@@ -1,0 +1,68 @@
+[
+  {
+    "title": "Mắt Biếc",
+    "slug": "mat-biec",
+    "summary": "Chuyện tình đơn phương kéo dài nhiều năm của Ngạn dành cho Hà Lan, từ làng Đo Đo đến phố thị, qua những ký ức dịu dàng và day dứt.",
+    "releaseYear": 2019,
+    "runtimeMinutes": 117,
+    "type": "movie",
+    "genres": ["Tình cảm", "Chính kịch"],
+    "director": "Victor Vũ",
+    "cast": [
+      { "name": "Trần Nghĩa", "role": "Ngạn", "photoUrl": "" },
+      { "name": "Trúc Anh", "role": "Hà Lan", "photoUrl": "" },
+      { "name": "Khánh Vân", "role": "Trà Long", "photoUrl": "" }
+    ],
+    "posterUrl": "/media/poster/mat-biec.jpg",
+    "bannerUrl": "/media/banner/mat-biec.jpg",
+    "trailerUrl": "https://www.youtube.com/watch?v=ITlQ0oU7tDA",
+    "published": true,
+    "averageRating": 4.6,
+    "reviewCount": 11,
+    "viewCount": 680
+  },
+  {
+    "title": "Mai",
+    "slug": "mai",
+    "summary": "Mai, một người phụ nữ làm nghề massage, tình cờ gặp Dương và bước vào mối tình khiến cô lần đầu dám sống cho chính mình.",
+    "releaseYear": 2024,
+    "runtimeMinutes": 131,
+    "type": "movie",
+    "genres": ["Tâm lý", "Tình cảm"],
+    "director": "Trấn Thành",
+    "cast": [
+      { "name": "Phương Anh Đào", "role": "Mai", "photoUrl": "" },
+      { "name": "Tuấn Trần", "role": "Dương", "photoUrl": "" },
+      { "name": "Hồng Đào", "role": "Bà Đào", "photoUrl": "" }
+    ],
+    "posterUrl": "/media/poster/mai.jpg",
+    "bannerUrl": "/media/banner/mai.jpg",
+    "trailerUrl": "https://www.youtube.com/watch?v=IOco8EYgxx4",
+    "published": true,
+    "averageRating": 4.5,
+    "reviewCount": 12,
+    "viewCount": 750
+  },
+  {
+    "title": "Bố Già",
+    "slug": "bo-gia",
+    "summary": "Câu chuyện đời thường về tình cha con trong một xóm lao động Sài Gòn, nơi khác biệt thế hệ va vào tình thân sâu nặng.",
+    "releaseYear": 2021,
+    "runtimeMinutes": 128,
+    "type": "movie",
+    "genres": ["Gia đình", "Hài", "Chính kịch"],
+    "director": "Trấn Thành, Vũ Ngọc Đãng",
+    "cast": [
+      { "name": "Trấn Thành", "role": "Ba Sang", "photoUrl": "" },
+      { "name": "Tuấn Trần", "role": "Quắn", "photoUrl": "" },
+      { "name": "Ngọc Giàu", "role": "Bà Hai Giàu", "photoUrl": "" }
+    ],
+    "posterUrl": "/media/poster/bo-gia.jpg",
+    "bannerUrl": "/media/banner/bo-gia.jpg",
+    "trailerUrl": "https://www.youtube.com/watch?v=jluSu8Rw6YE",
+    "published": true,
+    "averageRating": 4.4,
+    "reviewCount": 11,
+    "viewCount": 610
+  }
+]

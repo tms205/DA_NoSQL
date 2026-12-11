@@ -1,4 +1,6 @@
+using System.Security;
 using Microsoft.AspNetCore.Mvc;
+using VietFilm.Utilities;
 
 namespace VietFilm.Controllers;
 
@@ -25,8 +27,16 @@ public sealed class MediaController : ControllerBase
 
     private static string[] Theme(string slug)
     {
-        var title = string.IsNullOrWhiteSpace(slug) ? "PHIM VIỆT" : slug.Replace("-", " ").ToUpperInvariant();
+        var safeSlug = TextHelper.Slugify(TextHelper.Clean(slug, 80));
+        var rawTitle = string.IsNullOrWhiteSpace(safeSlug) ? "PHIM VIỆT" : safeSlug.Replace("-", " ").ToUpperInvariant();
+        var title = SecurityElement.Escape(rawTitle) ?? "PHIM VIỆT";
         return ["#182235", "#385985", title, "VIETFILM"];
     }
-    private ContentResult Svg(string content) { Response.Headers.CacheControl = "public,max-age=86400"; return Content(content, "image/svg+xml; charset=utf-8"); }
+    private ContentResult Svg(string content)
+    {
+        Response.Headers.CacheControl = "public,max-age=86400";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'";
+        return Content(content, "image/svg+xml; charset=utf-8");
+    }
 }

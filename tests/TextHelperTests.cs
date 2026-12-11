@@ -19,4 +19,13 @@ public sealed class TextHelperTests
     [InlineData("Đất Rừng Phương Nam", "dat-rung-phuong-nam")]
     [InlineData("Bố Già!", "bo-gia")]
     public void Slugify_ConvertsVietnameseText(string value, string expected) => Assert.Equal(expected, TextHelper.Slugify(value));
+
+    [Theory]
+    [InlineData("/uploads/avatars/u1.jpg", "/uploads/avatars/u1.jpg")]
+    [InlineData("https://example.com/poster.jpg", "https://example.com/poster.jpg")]
+    [InlineData("javascript:alert(1)", "")]
+    [InlineData("data:text/html,<script>alert(1)</script>", "")]
+    [InlineData("//evil.example/a.png", "")]
+    public void CleanUrl_AllowsSafeSchemesAndRejectsUnsafeSchemes(string input, string expected) =>
+        Assert.Equal(expected, TextHelper.CleanUrl(input));
 }
