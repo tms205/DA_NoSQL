@@ -6,7 +6,7 @@
     <input name="q" value="@Model.Query" placeholder="Tên phim, đạo diễn, diễn viên" />
     <select name="genre"><option value="">Mọi thể loại</option>@foreach (var genre in Model.Genres) { <option value="@genre" selected="@(genre == Model.Genre)">@genre</option> }</select>
     <input type="number" name="year" value="@Model.Year" placeholder="Năm" min="1950" max="2100" />
-    <select name="sort"><option value="newest" selected="@(Model.Sort == "newest")">Mới nhất</option><option value="rating" selected="@(Model.Sort == "rating")">Điểm cao</option><option value="views" selected="@(Model.Sort == "views")">Xem nhiều</option></select>
+    <select name="sort"><option value="newest" selected="@(Model.Sort == "newest")">Mới nhất</option><option value="relevance" selected="@(Model.Sort == "relevance")">Liên quan nhất ($text)</option><option value="rating" selected="@(Model.Sort == "rating")">Điểm cao</option><option value="views" selected="@(Model.Sort == "views")">Xem nhiều</option></select>
     <button class="button">Lọc phim</button>
   </form>
   @if (Model.RecentSearches.Count > 0)

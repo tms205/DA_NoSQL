@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using StackExchange.Redis;
@@ -6,6 +7,7 @@ namespace VietFilm.Services;
 
 public sealed class CacheService(IConnectionMultiplexer redis)
 {
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> StampedeLocks = new();
     private readonly IDatabase _db = redis.GetDatabase();
 
     public async Task<(bool Online, long LatencyMs)> PingAsync()
@@ -31,16 +33,93 @@ public sealed class CacheService(IConnectionMultiplexer redis)
     public Task SetAsync<T>(string key, T value, TimeSpan ttl) =>
         _db.StringSetAsync(key, JsonSerializer.Serialize(value), ttl);
 
+    // Cache-Aside with per-key single-flight lock (anti-cache stampede) + Redis Hash hit/miss telemetry.
+    public async Task<T> GetOrCreateAsync<T>(string key, TimeSpan ttl, Func<Task<T>> factory) where T : class
+    {
+        try
+        {
+            var cached = await GetAsync<T>(key);
+            if (cached is not null)
+            {
+                await SafeRecordMetricAsync("hits");
+                return cached;
+            }
+        }
+        catch
+        {
+            return await factory();
+        }
+
+        var gate = StampedeLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            try
+            {
+                var recheck = await GetAsync<T>(key);
+                if (recheck is not null)
+                {
+                    await SafeRecordMetricAsync("hits");
+                    return recheck;
+                }
+            }
+            catch
+            {
+                // Continue to origin factory if Redis transiently fails.
+            }
+
+            await SafeRecordMetricAsync("misses");
+            var created = await factory();
+            try { await SetAsync(key, created, ttl); }
+            catch { /* Ignore cache write failure */ }
+            return created;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task SafeRecordMetricAsync(string field)
+    {
+        try { await _db.HashIncrementAsync("metrics:cache", field, 1); }
+        catch { /* Telemetry must never fail request */ }
+    }
+
+    public async Task<(long Hits, long Misses, double HitRatePercent)> GetCacheMetricsAsync()
+    {
+        try
+        {
+            var entries = await _db.HashGetAllAsync("metrics:cache");
+            long hits = 0, misses = 0;
+            foreach (var e in entries)
+            {
+                if (e.Name == "hits" && e.Value.TryParse(out long h)) hits = h;
+                if (e.Name == "misses" && e.Value.TryParse(out long m)) misses = m;
+            }
+            var total = hits + misses;
+            var rate = total == 0 ? 0.0 : Math.Round(hits * 100.0 / total, 1);
+            return (hits, misses, rate);
+        }
+        catch
+        {
+            return (0, 0, 0.0);
+        }
+    }
+
     public Task RecordMovieViewAsync(string movieId) => _db.SortedSetIncrementAsync("leaderboard:movies", movieId, 1);
 
     public async Task RememberSearchAsync(string? userId, string term)
     {
         if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(term)) return;
         var key = $"recent-searches:{userId}";
-        await _db.ListRemoveAsync(key, term);
-        await _db.ListLeftPushAsync(key, term);
-        await _db.ListTrimAsync(key, 0, 9);
-        await _db.KeyExpireAsync(key, TimeSpan.FromDays(7));
+        // Atomic MULTI/EXEC transaction keeps list dedup, push, trim, and TTL consistent.
+        var tx = _db.CreateTransaction();
+        _ = tx.ListRemoveAsync(key, term);
+        _ = tx.ListLeftPushAsync(key, term);
+        _ = tx.ListTrimAsync(key, 0, 9);
+        _ = tx.KeyExpireAsync(key, TimeSpan.FromDays(7));
+        await tx.ExecuteAsync();
     }
 
     public async Task<List<string>> GetRecentSearchesAsync(string? userId)

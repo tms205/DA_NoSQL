@@ -9,6 +9,7 @@
     var knownActions = ViewBag.KnownActions as string[] ?? [];
     var selectedMonth = ViewBag.SelectedMonth as string ?? DateTime.UtcNow.ToString("yyyy-MM");
     var selectedAction = ViewBag.SelectedAction as string ?? "";
+    var cassandraBreakdown = ViewBag.CassandraBreakdown as List<(string Action, long Count)> ?? [];
 }
 
 <div class="admin-shell">
@@ -49,9 +50,14 @@
           <span style="font-weight:700;color:#e63946;font-size:12px;text-transform:uppercase">Redis (In-Memory)</span>
           <span class="badge @(redisOnline ? "approved" : "hidden")" style="font-size:11px">@(redisOnline ? $"Online ({ViewBag.RedisLatency} ms)" : "Offline")</span>
         </div>
+        @{
+          var cacheHitsVal = (long)(ViewBag.CacheHits ?? 0L);
+          var cacheMissesVal = (long)(ViewBag.CacheMisses ?? 0L);
+          var cacheTotalVal = cacheHitsVal + cacheMissesVal;
+        }
         <strong style="font-size:26px">@ViewBag.RedisKeys <span style="font-size:14px;color:var(--muted);font-weight:400">keys</span></strong>
         <span style="font-size:12px;color:var(--muted);display:block;margin-top:4px">
-          RAM dùng: <strong>@ViewBag.RedisMem</strong> • ZSET Leaderboard
+          RAM: <strong>@ViewBag.RedisMem</strong> • Hit Rate: <strong style="color:#99e7bb">@ViewBag.CacheHitRate%</strong> (@cacheHitsVal/@cacheTotalVal)
         </span>
       </article>
 
@@ -161,8 +167,22 @@
         </div>
       </div>
 
-      <!-- CỘT PHẢI: TOP PHIM THỜI GIAN THỰC (REDIS ZSET LEADERBOARD) -->
-      <div>
+      <!-- CỘT PHẢI: TOP PHIM THỜI GIAN THỰC (REDIS ZSET LEADERBOARD) + CASSANDRA BREAKDOWN -->
+      <div style="display:flex;flex-direction:column;gap:24px">
+        @if (cassandraBreakdown.Count > 0)
+        {
+          var maxAct = Math.Max(1L, cassandraBreakdown.Max(x => x.Count));
+          <div class="panel">
+            <h2 style="font-size:18px;margin:0 0 10px">Phân bố hành động tháng @selectedMonth (Cassandra)</h2>
+            <div class="bar-chart">
+              @foreach (var item in cassandraBreakdown)
+              {
+                <div><span style="font-family:monospace;font-size:11px">@item.Action</span><i style="width:@(item.Count * 100 / maxAct)%;background:#3080c0"></i><b>@item.Count</b></div>
+              }
+            </div>
+          </div>
+        }
+        <div>
         <div class="section-heading" style="margin-bottom:14px">
           <div>
             <h2 style="font-size:20px;margin:0">Bảng xếp hạng xem nhiều (Redis ZSET)</h2>
@@ -211,6 +231,7 @@
               }
             </tbody>
           </table>
+        </div>
         </div>
       </div>
 

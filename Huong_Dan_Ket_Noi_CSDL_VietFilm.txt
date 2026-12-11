@@ -37,7 +37,7 @@ Dự án VietFilm sử dụng kiến trúc Polyglot Persistence với 4 cơ sở
       { "title": "Mắt Biếc" }
   - Lọc theo thể loại (genres là mảng chuỗi string[]):
       { "published": true, "genres": "Tình cảm" }
-  - Chạy trọn bộ script CRUD + Aggregation:
+  - Chạy trọn bộ script CRUD + $jsonSchema + 6 Aggregation + Explain:
       mongosh mongodb://localhost:27018/vietfilm database/mongodb/queries.mongosh.js
 
 --------------------------------------------------------------------------------
@@ -54,7 +54,8 @@ Dự án VietFilm sử dụng kiến trúc Polyglot Persistence với 4 cơ sở
   5. otp:{email} & reg-otp:{email} (String mã OTP 6 số, TTL 300s)
   6. reset-token:{token} (String email tương ứng token, TTL 600s, tiêu thụ bằng GETDEL)
   7. reg-data:{email} (String JSON PendingRegistration chờ kích hoạt, TTL 600s)
-  8. otp-cooldown:{type}:{email} (60s), otp-attempts:{type}:{email} (300s),
+  8. metrics:cache (Hash: hits, misses -> đo tỷ lệ Cache Hit Rate % thời gian thực)
+  9. otp-cooldown:{type}:{email} (60s), otp-attempts:{type}:{email} (300s),
      login-attempts:{identity} (900s)
 
 * LỆNH MẪU TRÊN REDIS-CLI / TABLEPLUS:
@@ -131,6 +132,10 @@ Dự án VietFilm sử dụng kiến trúc Polyglot Persistence với 4 cơ sở
   4. Thống kê số lượng phim theo từng thể loại:
        MATCH (g:Genre)<-[:IN_GENRE]-(m:Movie)
        RETURN g.name AS TheLoai, count(m) AS SoLuongPhim ORDER BY SoLuongPhim DESC;
+  5. Tìm đường kết nối ngắn nhất (shortestPath) giữa 2 nghệ sĩ (/kham-pha-do-thi):
+       MATCH (a:Person {name: 'Phương Anh Đào'}), (b:Person {name: 'Lê Giang'}),
+             p = shortestPath((a)-[:ACTED_IN|DIRECTED*..10]-(b))
+       RETURN [n IN nodes(p) | coalesce(n.title, n.name)] AS DuongKetNoi;
 
 --------------------------------------------------------------------------------
 BẢNG TỔNG HỢP NHANH THÔNG SỐ KẾT NỐI

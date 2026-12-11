@@ -69,8 +69,8 @@ Lần khởi động đầu tiên có thể mất vài phút để Cassandra s�
 
 | Quyền | Tài khoản | Mật khẩu mặc định |
 |---|---|---|
-| Quản trị viên | `admin@vietfilm.vn` | `Admin@123` |
-| Thành viên | `demo` | `User@123` |
+| Quản trị viên | `admin@vietfilm.vn` | `12345678` |
+| Thành viên | `demo` | `12345678` |
 
 Hãy đổi các giá trị `ADMIN_EMAIL`, `ADMIN_PASSWORD` và `NEO4J_PASSWORD` trong `.env` trước khi triển khai ra môi trường công khai.
 

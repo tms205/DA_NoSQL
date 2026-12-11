@@ -17,6 +17,7 @@ public sealed class DatabaseInitializer(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        await ApplyMongoValidatorsAsync(cancellationToken);
         await CreateIndexesAsync(cancellationToken);
 
         try { await cassandra.GetSessionAsync(); }
@@ -37,6 +38,77 @@ public sealed class DatabaseInitializer(
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    private async Task ApplyMongoValidatorsAsync(CancellationToken ct)
+    {
+        var validators = new Dictionary<string, BsonDocument>
+        {
+            ["movies"] = new BsonDocument("$jsonSchema", new BsonDocument
+            {
+                { "bsonType", "object" },
+                { "required", new BsonArray { "title", "slug", "releaseYear", "published" } },
+                { "properties", new BsonDocument
+                    {
+                        { "title", new BsonDocument { { "bsonType", "string" }, { "minLength", 1 } } },
+                        { "slug", new BsonDocument { { "bsonType", "string" }, { "minLength", 1 } } },
+                        { "releaseYear", new BsonDocument { { "bsonType", "int" }, { "minimum", 1950 }, { "maximum", 2100 } } },
+                        { "runtimeMinutes", new BsonDocument { { "bsonType", "int" }, { "minimum", 1 } } },
+                        { "published", new BsonDocument { { "bsonType", "bool" } } },
+                        { "genres", new BsonDocument { { "bsonType", "array" } } }
+                    }
+                }
+            }),
+            ["users"] = new BsonDocument("$jsonSchema", new BsonDocument
+            {
+                { "bsonType", "object" },
+                { "required", new BsonArray { "username", "email", "passwordHash", "role", "status" } },
+                { "properties", new BsonDocument
+                    {
+                        { "username", new BsonDocument { { "bsonType", "string" }, { "minLength", 3 } } },
+                        { "email", new BsonDocument { { "bsonType", "string" }, { "minLength", 5 } } },
+                        { "role", new BsonDocument { { "enum", new BsonArray { "user", "admin" } } } },
+                        { "status", new BsonDocument { { "enum", new BsonArray { "active", "locked" } } } }
+                    }
+                }
+            }),
+            ["reviews"] = new BsonDocument("$jsonSchema", new BsonDocument
+            {
+                { "bsonType", "object" },
+                { "required", new BsonArray { "movieId", "userId", "rating", "content", "status" } },
+                { "properties", new BsonDocument
+                    {
+                        { "movieId", new BsonDocument { { "bsonType", "objectId" } } },
+                        { "userId", new BsonDocument { { "bsonType", "objectId" } } },
+                        { "rating", new BsonDocument { { "bsonType", "int" }, { "minimum", 1 }, { "maximum", 5 } } },
+                        { "status", new BsonDocument { { "enum", new BsonArray { "pending", "approved", "hidden" } } } }
+                    }
+                }
+            })
+        };
+
+        var existingNames = await (await db.Database.ListCollectionNamesAsync(cancellationToken: ct)).ToListAsync(ct);
+        foreach (var (collectionName, schema) in validators)
+        {
+            try
+            {
+                if (!existingNames.Contains(collectionName))
+                {
+                    await db.Database.CreateCollectionAsync(collectionName, cancellationToken: ct);
+                }
+                await db.Database.RunCommandAsync<BsonDocument>(new BsonDocument
+                {
+                    { "collMod", collectionName },
+                    { "validator", schema },
+                    { "validationLevel", "moderate" },
+                    { "validationAction", "error" }
+                }, cancellationToken: ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Không thể áp dụng $jsonSchema validator cho collection {Collection}", collectionName);
+            }
+        }
+    }
 
     private async Task CreateIndexesAsync(CancellationToken ct)
     {
@@ -125,7 +197,7 @@ public sealed class DatabaseInitializer(
         var users = new List<User>();
         foreach (var u in SampleUsers)
         {
-            var user = await EnsureUserAsync(u.Email, u.Username, u.FullName, "User@123", "user", ct);
+            var user = await EnsureUserAsync(u.Email, u.Username, u.FullName, "12345678", "user", ct);
             users.Add(user);
         }
 

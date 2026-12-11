@@ -32,8 +32,9 @@ public sealed class AdminController(
         var reviewCountTask = db.Reviews.CountDocumentsAsync(Builders<Review>.Filter.Empty);
         var pendingTask = db.Reviews.CountDocumentsAsync(x => x.Status == "pending");
         var byGenreTask = movies.GetGenreStatsAsync();
+        var ratingDistTask = movies.GetRatingDistributionAsync();
         var topMoviesTask = db.Movies.Find(Builders<Movie>.Filter.Empty).SortByDescending(x => x.ViewCount).Limit(8).ToListAsync();
-        await Task.WhenAll(movieCountTask, userCountTask, reviewCountTask, pendingTask, byGenreTask, topMoviesTask);
+        await Task.WhenAll(movieCountTask, userCountTask, reviewCountTask, pendingTask, byGenreTask, ratingDistTask, topMoviesTask);
         return View(new DashboardViewModel
         {
             MovieCount = movieCountTask.Result,
@@ -41,6 +42,7 @@ public sealed class AdminController(
             ReviewCount = reviewCountTask.Result,
             PendingCount = pendingTask.Result,
             ByGenre = byGenreTask.Result,
+            RatingDistribution = ratingDistTask.Result,
             TopMovies = topMoviesTask.Result
         });
     }
@@ -214,15 +216,19 @@ public sealed class AdminController(
     }
 
     [HttpGet("danh-gia")]
-    public async Task<IActionResult> ReviewList()
+    public async Task<IActionResult> ReviewList(string? status = null, int page = 1)
     {
-        var reviews = await db.Reviews.Find(Builders<Review>.Filter.Empty).SortByDescending(x => x.CreatedAt).ToListAsync();
-        var userIds = reviews.Select(x => x.UserId).Distinct().ToList();
-        var movieIds = reviews.Select(x => x.MovieId).Distinct().ToList();
-        var users = userIds.Count == 0 ? [] : await db.Users.Find(Builders<User>.Filter.In("_id", userIds)).ToListAsync();
-        var movieList = movieIds.Count == 0 ? [] : await db.Movies.Find(Builders<Movie>.Filter.In("_id", movieIds)).ToListAsync();
-        var userMap = users.ToDictionary(x => x.Id); var movieMap = movieList.ToDictionary(x => x.Id);
-        return View(new AdminReviewListViewModel { Items = reviews.Select(x => new ReviewDisplay { Review = x, User = userMap.GetValueOrDefault(x.UserId.ToString()), Movie = movieMap.GetValueOrDefault(x.MovieId.ToString()) }).ToList() });
+        const int pageSize = 20;
+        page = Math.Max(1, page);
+        var (items, total) = await movies.GetAdminReviewsViaLookupAsync(status, page, pageSize);
+        return View(new AdminReviewListViewModel
+        {
+            Items = items,
+            StatusFilter = status ?? "",
+            Page = page,
+            Pages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)),
+            Total = total
+        });
     }
 
     [HttpPost("danh-gia/{id}/{statusAction}")]
@@ -374,7 +380,9 @@ public sealed class AdminController(
         var reviewsCountTask = db.Reviews.CountDocumentsAsync(Builders<Review>.Filter.Empty);
         var graphMetricsTask = graph.GetGraphMetricsAsync();
         var redisStatsTask = cache.GetRedisStatsAsync();
+        var cacheMetricsTask = cache.GetCacheMetricsAsync();
         var cassandraLogsTask = activity.GetRecentActivitiesAsync(25, month, actionFilter);
+        var cassandraBreakdownTask = activity.GetMonthlyActionBreakdownAsync(month);
         var movieRefsTask = db.Movies.Find(Builders<Movie>.Filter.Empty)
             .Project(x => new { x.Id, x.Title, x.Slug, x.ViewCount })
             .ToListAsync();
@@ -382,13 +390,15 @@ public sealed class AdminController(
             .Project(x => new { x.Id, x.FullName, x.Username })
             .ToListAsync();
 
-        await Task.WhenAll(mongoPingTask, cassandraPingTask, moviesCountTask, usersCountTask, reviewsCountTask, graphMetricsTask, redisStatsTask, cassandraLogsTask, movieRefsTask, userRefsTask);
+        await Task.WhenAll(mongoPingTask, cassandraPingTask, moviesCountTask, usersCountTask, reviewsCountTask, graphMetricsTask, redisStatsTask, cacheMetricsTask, cassandraLogsTask, cassandraBreakdownTask, movieRefsTask, userRefsTask);
 
         var (mongoOnline, mongoLatency) = mongoPingTask.Result;
         var (cassandraOnline, cassandraLatency) = cassandraPingTask.Result;
         var (graphOnline, graphLatency, nodeCount, relCount) = graphMetricsTask.Result;
         var (redisOnline, redisLatency, redisKeys, redisMem, redisLeaderboard) = redisStatsTask.Result;
+        var (cacheHits, cacheMisses, cacheHitRate) = cacheMetricsTask.Result;
         var cassandraLogs = cassandraLogsTask.Result;
+        var cassandraBreakdown = cassandraBreakdownTask.Result;
         var movieRefs = movieRefsTask.Result;
         var userRefs = userRefsTask.Result;
 
@@ -467,6 +477,10 @@ public sealed class AdminController(
         ViewBag.GraphRels = relCount;
         ViewBag.RedisKeys = redisKeys;
         ViewBag.RedisMem = redisMem;
+        ViewBag.CacheHits = cacheHits;
+        ViewBag.CacheMisses = cacheMisses;
+        ViewBag.CacheHitRate = cacheHitRate;
+        ViewBag.CassandraBreakdown = cassandraBreakdown;
 
         var validLeaderboard = new List<(string Movie, double Score)>();
         var staleMembers = new List<string>();

@@ -17,7 +17,7 @@ services:
       Databases__Neo4jUser: ${NEO4J_USER:-neo4j}
       Databases__Neo4jPassword: ${NEO4J_PASSWORD:-change-me-neo4j}
       Databases__AdminEmail: ${ADMIN_EMAIL:-admin@vietfilm.vn}
-      Databases__AdminPassword: ${ADMIN_PASSWORD:-Admin@123}
+      Databases__AdminPassword: ${ADMIN_PASSWORD:-12345678}
       SMTP_EMAIL: ${SMTP_EMAIL:-}
       SMTP_APP_PASSWORD: ${SMTP_APP_PASSWORD:-}
     ports:

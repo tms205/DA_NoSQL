@@ -174,10 +174,33 @@ public sealed class DashboardViewModel
     public long ReviewCount { get; init; }
     public long PendingCount { get; init; }
     public List<(string Name, int Count)> ByGenre { get; init; } = [];
+    public List<(int Stars, int Count)> RatingDistribution { get; init; } = [];
     public List<Movie> TopMovies { get; init; } = [];
 }
 
 public sealed class AdminReviewListViewModel
 {
     public List<ReviewDisplay> Items { get; init; } = [];
+    public string StatusFilter { get; init; } = "";
+    public int Page { get; init; } = 1;
+    public int Pages { get; init; } = 1;
+    public long Total { get; init; }
+}
+
+public sealed class GraphPathStep
+{
+    public string NodeType { get; init; } = "";
+    public string Label { get; init; } = "";
+    public string Slug { get; init; } = "";
+    public string RelationToNext { get; init; } = "";
+}
+
+public sealed class GraphExplorerViewModel
+{
+    public List<string> People { get; init; } = [];
+    public string FromPerson { get; init; } = "";
+    public string ToPerson { get; init; } = "";
+    public bool Searched { get; init; }
+    public List<GraphPathStep> PathSteps { get; init; } = [];
+    public List<(string Name, int MovieCount, int DirectedCount, int ActedCount)> TopInfluencers { get; init; } = [];
 }

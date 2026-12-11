@@ -1,0 +1,103 @@
+@model GraphExplorerViewModel
+@{
+    ViewData["Title"] = "Khám phá Đồ thị Điện ảnh (Neo4j)";
+}
+
+<section class="page-head">
+  <p class="eyebrow" style="color:#008cc1">🕸 NEO4J GRAPH DATABASE • SHORTEST PATH &amp; DEGREE CENTRALITY</p>
+  <h1>Đồ thị Điện ảnh Việt</h1>
+  <p>Tìm chuỗi kết nối ngắn nhất (<code>shortestPath</code>) giữa hai đạo diễn / diễn viên qua các tác phẩm đã tham gia và xem bảng xếp hạng nghệ sĩ có độ kết nối cao nhất trong Neo4j.</p>
+</section>
+
+<section class="section compact">
+  <form class="panel" action="/kham-pha-do-thi" method="get" style="display:grid;grid-template-columns:1fr 1fr auto;gap:14px;align-items:end;margin-bottom:28px">
+    <label style="margin:0">
+      Nghệ sĩ thứ nhất (Person A)
+      <select name="from" required>
+        <option value="">-- Chọn đạo diễn / diễn viên --</option>
+        @foreach (var person in Model.People)
+        {
+          <option value="@person" selected="@(person == Model.FromPerson)">@person</option>
+        }
+      </select>
+    </label>
+    <label style="margin:0">
+      Nghệ sĩ thứ hai (Person B)
+      <select name="to" required>
+        <option value="">-- Chọn đạo diễn / diễn viên --</option>
+        @foreach (var person in Model.People)
+        {
+          <option value="@person" selected="@(person == Model.ToPerson)">@person</option>
+        }
+      </select>
+    </label>
+    <button class="button">Tìm đường ngắn nhất</button>
+  </form>
+
+  @if (Model.Searched)
+  {
+    <div class="panel" style="margin-bottom:32px;border-color:rgba(0,140,193,0.45)">
+      <h2 style="margin:0 0 12px;font-size:20px">Kết quả <code>shortestPath</code>: @Model.FromPerson ↔ @Model.ToPerson</h2>
+      @if (Model.PathSteps.Count == 0)
+      {
+        <p class="empty-inline">Chưa tìm thấy đường kết nối trực tiếp hoặc gián tiếp trong phạm vi 10 bước giữa hai nghệ sĩ này.</p>
+      }
+      else
+      {
+        <p style="color:var(--muted);font-size:13px;margin:0 0 18px">
+          Tìm thấy đường đi ngắn nhất gồm <strong>@((Model.PathSteps.Count - 1) / 2)</strong> phim trung gian (@(Model.PathSteps.Count - 1) cạnh quan hệ).
+        </p>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          @foreach (var step in Model.PathSteps)
+          {
+            if (step.NodeType == "Movie")
+            {
+              <a href="/phim/@step.Slug" class="badge approved" style="padding:8px 14px;font-size:14px;font-weight:700">🎬 @step.Label</a>
+            }
+            else
+            {
+              <span class="badge" style="background:rgba(0,140,193,0.2);color:#7fd8ff;border:1px solid rgba(0,140,193,0.5);padding:8px 14px;font-size:14px;font-weight:700">👤 @step.Label</span>
+            }
+
+            if (!string.IsNullOrWhiteSpace(step.RelationToNext))
+            {
+              <span style="color:var(--gold);font-family:monospace;font-size:12px;font-weight:700">─[:@step.RelationToNext]─</span>
+            }
+          }
+        </div>
+      }
+    </div>
+  }
+
+  <div class="panel">
+    <h2 style="margin:0 0 6px;font-size:22px">Top Nghệ sĩ có Độ kết nối cao nhất (Degree Centrality)</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 18px">Tính trực tiếp bằng Cypher trên quan hệ <code>[:DIRECTED]</code> và <code>[:ACTED_IN]</code> trong Neo4j.</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Đạo diễn / Diễn viên</th>
+            <th>Tổng số phim kết nối</th>
+            <th>Vai trò Đạo diễn</th>
+            <th>Vai trò Diễn viên</th>
+          </tr>
+        </thead>
+        <tbody>
+          @{ var rank = 1; }
+          @foreach (var inf in Model.TopInfluencers)
+          {
+            <tr>
+              <td><strong>@rank</strong></td>
+              <td><strong>@inf.Name</strong></td>
+              <td><span class="badge approved">@inf.MovieCount phim</span></td>
+              <td>@inf.DirectedCount</td>
+              <td>@inf.ActedCount</td>
+            </tr>
+            rank++;
+          }
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>

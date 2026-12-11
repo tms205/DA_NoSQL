@@ -189,4 +189,107 @@ public sealed class GraphService(IDriver driver, ILogger<GraphService> logger)
             return [];
         }
     }
+
+    public async Task<List<string>> GetAllPeopleNamesAsync()
+    {
+        try
+        {
+            await using var session = driver.AsyncSession(o => o.WithDefaultAccessMode(AccessMode.Read));
+            return await session.ExecuteReadAsync(async tx =>
+            {
+                var cursor = await tx.RunAsync("MATCH (p:Person) RETURN p.name AS name ORDER BY p.name ASC");
+                var records = await cursor.ToListAsync();
+                return records.Select(x => x["name"].As<string>()).ToList();
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không thể đọc danh sách nghệ sĩ từ Neo4j");
+            return [];
+        }
+    }
+
+    public async Task<List<VietFilm.ViewModels.GraphPathStep>> FindShortestPathAsync(string fromPerson, string toPerson)
+    {
+        if (string.IsNullOrWhiteSpace(fromPerson) || string.IsNullOrWhiteSpace(toPerson) ||
+            string.Equals(fromPerson, toPerson, StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        try
+        {
+            await using var session = driver.AsyncSession(o => o.WithDefaultAccessMode(AccessMode.Read));
+            return await session.ExecuteReadAsync(async tx =>
+            {
+                var cursor = await tx.RunAsync("""
+                    MATCH (a:Person {name: $from}), (b:Person {name: $to}),
+                          p = shortestPath((a)-[:ACTED_IN|DIRECTED*..10]-(b))
+                    RETURN [n IN nodes(p) | {
+                              type: labels(n)[0],
+                              label: coalesce(n.title, n.name),
+                              slug: coalesce(n.slug, '')
+                           }] AS pathNodes,
+                           [r IN relationships(p) | type(r)] AS pathRels
+                    """, new { from = fromPerson.Trim(), to = toPerson.Trim() });
+
+                var records = await cursor.ToListAsync();
+                if (records.Count == 0) return [];
+
+                var pathNodes = records[0]["pathNodes"].As<List<IDictionary<string, object>>>();
+                var pathRels = records[0]["pathRels"].As<List<string>>();
+                var steps = new List<VietFilm.ViewModels.GraphPathStep>(pathNodes.Count);
+                for (int i = 0; i < pathNodes.Count; i++)
+                {
+                    var node = pathNodes[i];
+                    steps.Add(new VietFilm.ViewModels.GraphPathStep
+                    {
+                        NodeType = node.TryGetValue("type", out var t) ? t?.ToString() ?? "" : "",
+                        Label = node.TryGetValue("label", out var l) ? l?.ToString() ?? "" : "",
+                        Slug = node.TryGetValue("slug", out var s) ? s?.ToString() ?? "" : "",
+                        RelationToNext = i < pathRels.Count ? pathRels[i] : ""
+                    });
+                }
+                return steps;
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không thể tìm shortestPath trong Neo4j giữa {From} và {To}", fromPerson, toPerson);
+            return [];
+        }
+    }
+
+    public async Task<List<(string Name, int MovieCount, int DirectedCount, int ActedCount)>> GetTopInfluencersAsync(int limit = 10)
+    {
+        try
+        {
+            await using var session = driver.AsyncSession(o => o.WithDefaultAccessMode(AccessMode.Read));
+            return await session.ExecuteReadAsync(async tx =>
+            {
+                var cursor = await tx.RunAsync("""
+                    MATCH (p:Person)-[r:ACTED_IN|DIRECTED]->(m:Movie)
+                    RETURN p.name AS name,
+                           count(DISTINCT m) AS movieCount,
+                           count(DISTINCT CASE WHEN type(r) = 'DIRECTED' THEN m END) AS directedCount,
+                           count(DISTINCT CASE WHEN type(r) = 'ACTED_IN' THEN m END) AS actedCount
+                    ORDER BY movieCount DESC, directedCount DESC, name ASC
+                    LIMIT $limit
+                    """, new { limit = (long)limit });
+
+                var records = await cursor.ToListAsync();
+                return records.Select(r => (
+                    r["name"].As<string>(),
+                    r["movieCount"].As<int>(),
+                    r["directedCount"].As<int>(),
+                    r["actedCount"].As<int>()
+                )).ToList();
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không thể tính Degree Centrality từ Neo4j");
+            return [];
+        }
+    }
 }

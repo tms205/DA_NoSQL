@@ -1,3 +1,20 @@
 @model DashboardViewModel
-@{ ViewData["Title"]="Bảng điều khiển"; var max=Math.Max(1,Model.ByGenre.Select(x=>x.Count).DefaultIfEmpty(1).Max()); }
-<div class="admin-shell"><partial name="_Nav"/><section class="admin-content"><div class="section-heading"><div><p class="eyebrow">Dữ liệu thời gian thực</p><h1>Tổng quan hệ thống</h1></div></div><div class="stats"><article><span>Phim</span><strong>@Model.MovieCount</strong></article><article><span>Thành viên</span><strong>@Model.UserCount</strong></article><article><span>Đánh giá</span><strong>@Model.ReviewCount</strong></article><article><span>Chờ duyệt</span><strong>@Model.PendingCount</strong></article></div><div class="dashboard-grid"><section class="panel"><h2>Phân bố thể loại</h2><div class="bar-chart">@foreach(var genre in Model.ByGenre){<div><span>@genre.Name</span><i style="width:@(genre.Count*100/max)%"></i><b>@genre.Count</b></div>}</div></section><section class="panel"><h2>Phim được xem nhiều</h2><ol class="rank-list">@foreach(var movie in Model.TopMovies){<li><span>@movie.Title</span><b>@movie.ViewCount</b></li>}</ol></section></div></section></div>
+@{
+    ViewData["Title"] = "Bảng điều khiển";
+    var max = Math.Max(1, Model.ByGenre.Select(x => x.Count).DefaultIfEmpty(1).Max());
+    var maxStar = Math.Max(1, Model.RatingDistribution.Select(x => x.Count).DefaultIfEmpty(1).Max());
+}
+<div class="admin-shell">
+  <partial name="_Nav" />
+  <section class="admin-content">
+    <div class="section-heading"><div><p class="eyebrow">Dữ liệu thời gian thực • MongoDB Aggregation</p><h1>Tổng quan hệ thống</h1></div></div>
+    <div class="stats"><article><span>Phim</span><strong>@Model.MovieCount</strong></article><article><span>Thành viên</span><strong>@Model.UserCount</strong></article><article><span>Đánh giá</span><strong>@Model.ReviewCount</strong></article><article><span>Chờ duyệt</span><strong>@Model.PendingCount</strong></article></div>
+    <div class="dashboard-grid">
+      <section class="panel"><h2>Phân bố thể loại ($unwind/$group)</h2><div class="bar-chart">@foreach (var genre in Model.ByGenre) { <div><span>@genre.Name</span><i style="width:@(genre.Count * 100 / max)%"></i><b>@genre.Count</b></div> }</div></section>
+      <div style="display:flex;flex-direction:column;gap:22px">
+        <section class="panel"><h2>Phân bố điểm sao đã duyệt ($group)</h2><div class="bar-chart">@foreach (var s in Model.RatingDistribution) { <div><span>★ @s.Stars sao</span><i style="width:@(s.Count * 100 / maxStar)%;background:var(--gold)"></i><b>@s.Count</b></div> }</div></section>
+        <section class="panel"><h2>Phim được xem nhiều</h2><ol class="rank-list">@foreach (var movie in Model.TopMovies) { <li><span>@movie.Title</span><b>@movie.ViewCount</b></li> }</ol></section>
+      </div>
+    </div>
+  </section>
+</div>

@@ -20,6 +20,28 @@ public sealed class MoviesController(MongoContext db, MovieService movies, Cache
         return View(model);
     }
 
+    [HttpGet("kham-pha-do-thi")]
+    public async Task<IActionResult> GraphExplorer(string? from = null, string? to = null)
+    {
+        var peopleTask = graph.GetAllPeopleNamesAsync();
+        var influencersTask = graph.GetTopInfluencersAsync(10);
+        var searched = !string.IsNullOrWhiteSpace(from) && !string.IsNullOrWhiteSpace(to);
+        var pathTask = searched
+            ? graph.FindShortestPathAsync(from!, to!)
+            : Task.FromResult<List<VietFilm.ViewModels.GraphPathStep>>([]);
+
+        await Task.WhenAll(peopleTask, influencersTask, pathTask);
+        return View(new VietFilm.ViewModels.GraphExplorerViewModel
+        {
+            People = peopleTask.Result,
+            FromPerson = from?.Trim() ?? "",
+            ToPerson = to?.Trim() ?? "",
+            Searched = searched,
+            PathSteps = pathTask.Result,
+            TopInfluencers = influencersTask.Result
+        });
+    }
+
     [HttpGet("phim/{slug}")]
     public async Task<IActionResult> Detail(string slug)
     {

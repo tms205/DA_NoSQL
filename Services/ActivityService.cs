@@ -52,10 +52,14 @@ public sealed class ActivityService(CassandraContext cassandra, IOptions<Databas
             var monthStmt = await PrepareAsync(session,
                 $"INSERT INTO {_keyspace}.activity_by_month (month,action,event_time,event_id,user_id,movie_id,metadata) VALUES (?,?,?,?,?,?,?)");
 
-            await Task.WhenAll(
-                session.ExecuteAsync(userStmt.Bind(uid, new LocalDate(now.Year, now.Month, now.Day), now, id, action, mid, payload)),
-                session.ExecuteAsync(monthStmt.Bind(now.ToString("yyyy-MM"), action, now, id, uid, mid, payload))
-            );
+            // LOGGED BATCH keeps the two denormalized query tables atomic in Cassandra.
+            var batch = new BatchStatement()
+                .SetBatchType(BatchType.Logged)
+                .Add(userStmt.Bind(uid, new LocalDate(now.Year, now.Month, now.Day), now, id, action, mid, payload))
+                .Add(monthStmt.Bind(now.ToString("yyyy-MM"), action, now, id, uid, mid, payload))
+                .SetConsistencyLevel(ConsistencyLevel.LocalOne);
+
+            await session.ExecuteAsync(batch);
         }
         catch (Exception ex) { logger.LogWarning(ex, "Không thể ghi hoạt động {Action} vào Cassandra", action); }
     }
@@ -68,10 +72,38 @@ public sealed class ActivityService(CassandraContext cassandra, IOptions<Databas
             var session = await cassandra.GetSessionAsync();
             var viewStmt = await PrepareAsync(session,
                 $"INSERT INTO {_keyspace}.views_by_movie (movie_id,view_date,viewed_at,event_id,user_id) VALUES (?,?,?,?,?)");
-            await session.ExecuteAsync(viewStmt.Bind(movieId, new LocalDate(now.Year, now.Month, now.Day), now, TimeUuid.NewId(now), string.IsNullOrWhiteSpace(userId) ? "anonymous" : userId));
+            var bound = viewStmt.Bind(movieId, new LocalDate(now.Year, now.Month, now.Day), now, TimeUuid.NewId(now), string.IsNullOrWhiteSpace(userId) ? "anonymous" : userId)
+                .SetConsistencyLevel(ConsistencyLevel.LocalOne);
+            await session.ExecuteAsync(bound);
         }
         catch (Exception ex) { logger.LogWarning(ex, "Không thể ghi lượt xem vào Cassandra"); }
         await LogAsync(userId, "VIEW_MOVIE", movieId, timestamp: now);
+    }
+
+    public async Task<List<(string Action, long Count)>> GetMonthlyActionBreakdownAsync(string? month = null)
+    {
+        try
+        {
+            var session = await cassandra.GetSessionAsync();
+            var targetMonth = string.IsNullOrWhiteSpace(month) ? DateTime.UtcNow.ToString("yyyy-MM") : month.Trim();
+            var stmt = await PrepareAsync(session,
+                $"SELECT count(*) AS cnt FROM {_keyspace}.activity_by_month WHERE month = ? AND action = ?");
+
+            var tasks = KnownActions.Select(async act =>
+            {
+                var rs = await session.ExecuteAsync(stmt.Bind(targetMonth, act).SetConsistencyLevel(ConsistencyLevel.LocalOne));
+                var row = rs.FirstOrDefault();
+                return (Action: act, Count: row is null ? 0L : row.GetValue<long>("cnt"));
+            }).ToArray();
+
+            var results = await Task.WhenAll(tasks);
+            return results.Where(x => x.Count > 0).OrderByDescending(x => x.Count).ToList();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không thể đọc thống kê hành động theo tháng từ Cassandra");
+            return [];
+        }
     }
 
     public async Task<List<ActivityRecord>> GetRecentActivitiesAsync(int limit = 30, string? month = null, string? action = null)

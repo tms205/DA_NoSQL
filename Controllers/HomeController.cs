@@ -11,25 +11,18 @@ public sealed class HomeController(
     MovieService movies,
     CacheService cache,
     GraphService graph,
-    ActivityService activity,
-    ILogger<HomeController> logger) : Controller
+    ActivityService activity) : Controller
 {
     [HttpGet("/")]
     public async Task<IActionResult> Index()
     {
-        HomePublicCache? publicData = null;
-        try { publicData = await cache.GetAsync<HomePublicCache>("cache:home"); }
-        catch (Exception ex) { logger.LogWarning(ex, "Không thể đọc cache trang chủ"); }
-
-        if (publicData is null)
+        var publicData = await cache.GetOrCreateAsync("cache:home", TimeSpan.FromMinutes(5), async () =>
         {
             var featuredTask = db.Movies.Find(x => x.Published).SortByDescending(x => x.AverageRating).ThenByDescending(x => x.ReviewCount).Limit(5).ToListAsync();
             var latestTask = db.Movies.Find(x => x.Published).SortByDescending(x => x.CreatedAt).Limit(8).ToListAsync();
             await Task.WhenAll(featuredTask, latestTask);
-            publicData = new HomePublicCache { Featured = featuredTask.Result, Latest = latestTask.Result };
-            try { await cache.SetAsync("cache:home", publicData, TimeSpan.FromMinutes(5)); }
-            catch (Exception ex) { logger.LogWarning(ex, "Không thể ghi cache trang chủ"); }
-        }
+            return new HomePublicCache { Featured = featuredTask.Result, Latest = latestTask.Result };
+        });
 
         var recommended = await movies.RecommendationsAsync(User.FindFirst("id")?.Value);
         return View(new HomeViewModel { Featured = publicData.Featured, Latest = publicData.Latest, Recommended = recommended });

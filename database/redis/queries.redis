@@ -1,37 +1,130 @@
-# Chạy từng lệnh bằng redis-cli (không ghi đè cache:home bằng định dạng khác HomePublicCache).
-# Nhóm 1: Cache trang chủ (TTL 5 phút) & Bảng xếp hạng lượt xem (Sorted Set)
-SET cache:home '{"Featured":[],"Latest":[]}' EX 300
+# ==============================================================================
+# VIETFILM NoSQL - TỔNG HỢP TOÀN BỘ LỆNH & KỸ THUẬT REDIS (REDIS-CLI / TABLEPLUS)
+# Kết nối: 127.0.0.1:6379 (Database 0, không mật khẩu)
+# Bao phủ đủ 4 cấu trúc dữ liệu: String, List, Sorted Set (ZSET), Hash
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# PHẦN 1: KIỂM TRA SỨC KHỎE, BỘ NHỚ & TỔNG QUAN KEYS (Health & Monitoring)
+# ------------------------------------------------------------------------------
+PING
+DBSIZE
+INFO memory
+INFO stats
+INFO persistence
+SCAN 0 COUNT 50
+
+# ------------------------------------------------------------------------------
+# PHẦN 2: NHÓM 1 - CACHE-ASIDE CÓ TTL & CHỐNG CACHE STAMPEDE (STRING JSON)
+# (HomeController.Index, MovieService.DetailAsync, CacheService.GetOrCreateAsync)
+# ------------------------------------------------------------------------------
+# Lưu ý: Không ghi đè cache:home đang chạy bằng dữ liệu giả; dùng lệnh GET/TTL để xem.
 GET cache:home
 TTL cache:home
-ZINCRBY leaderboard:movies 1 movie-id
+TYPE cache:home
+
+# Cache gợi ý liên quan của từng phim (TTL 3 phút = 180 giây)
+# GET cache:movie:<movieId>
+# TTL cache:movie:<movieId>
+
+# Ví dụ thao tác SET/GET/DEL trên key thử nghiệm (không ảnh hưởng key thật)
+SET cache:demo:sample '{"Featured":[],"Latest":[]}' EX 300
+GET cache:demo:sample
+TTL cache:demo:sample
+DEL cache:demo:sample
+
+# Vô hiệu cache có chọn lọc theo prefix cache:* (KHÔNG dùng FLUSHDB để bảo toàn OTP & Leaderboard)
+SCAN 0 MATCH cache:* COUNT 100
+
+# ------------------------------------------------------------------------------
+# PHẦN 3: NHÓM 2 - ĐO TỶ LỆ CACHE HIT / MISS THỜI GIAN THỰC (HASH)
+# (CacheService.GetOrCreateAsync -> metrics:cache)
+# ------------------------------------------------------------------------------
+TYPE metrics:cache
+HGETALL metrics:cache
+HGET metrics:cache hits
+HGET metrics:cache misses
+# Tăng bộ đếm demo (thực tế ứng dụng gọi tự động):
+# HINCRBY metrics:cache hits 1
+# HINCRBY metrics:cache misses 1
+
+# ------------------------------------------------------------------------------
+# PHẦN 4: NHÓM 3 - BẢNG XẾP HẠNG LƯỢT XEM THỜI GIAN THỰC (SORTED SET / ZSET)
+# (MoviesController.Detail -> RecordMovieViewAsync, AdminController.SystemHealth)
+# ------------------------------------------------------------------------------
+TYPE leaderboard:movies
+ZCARD leaderboard:movies
+# Top 10 phim xem nhiều nhất kèm điểm số
 ZREVRANGE leaderboard:movies 0 9 WITHSCORES
+# Tăng 1 lượt xem cho phim & xem thứ hạng, sau đó dọn member demo
+ZINCRBY leaderboard:movies 1 demo-movie-id
+ZSCORE leaderboard:movies demo-movie-id
+ZREVRANK leaderboard:movies demo-movie-id
+ZREM leaderboard:movies demo-movie-id
+# Đồng bộ điểm tuyệt đối từ MongoDB (SyncLeaderboardAsync)
+# ZADD leaderboard:movies 750 <movieId>
 
-# Nhóm 2: Lịch sử tìm kiếm người dùng (List khử trùng, tối đa 10 mục, TTL 7 ngày)
-LREM recent-searches:user-id 0 "phim tình cảm"
-LPUSH recent-searches:user-id "phim tình cảm"
-LTRIM recent-searches:user-id 0 9
-EXPIRE recent-searches:user-id 604800
-LRANGE recent-searches:user-id 0 -1
+# ------------------------------------------------------------------------------
+# PHẦN 5: NHÓM 4 - LỊCH SỬ TÌM KIẾM GẦN ĐÂY VỚI MULTI/EXEC ATOMIC (LIST + TTL)
+# (MoviesController.Index -> CacheService.RememberSearchAsync & GetRecentSearchesAsync)
+# ------------------------------------------------------------------------------
+# Giao dịch nguyên tử: xóa trùng -> đẩy đầu danh sách -> cắt giữ tối đa 10 -> đặt TTL 7 ngày
+MULTI
+LREM recent-searches:demo-user 0 "Mắt Biếc"
+LPUSH recent-searches:demo-user "Mắt Biếc"
+LTRIM recent-searches:demo-user 0 9
+EXPIRE recent-searches:demo-user 604800
+EXEC
 
-# Nhóm 3: Xác thực OTP Quên mật khẩu, Token phiên (GETDEL nguyên tử) & Cooldown/Giới hạn thử sai
+LRANGE recent-searches:demo-user 0 9
+LLEN recent-searches:demo-user
+TTL recent-searches:demo-user
+DEL recent-searches:demo-user
+
+# ------------------------------------------------------------------------------
+# PHẦN 6: NHÓM 5 - OTP ĐĂNG KÝ, QUÊN MẬT KHẨU & TIÊU THỤ TOKEN NGUYÊN TỬ (GETDEL)
+# (AuthController -> CacheService: reg-otp, reg-data, otp, reset-token)
+# ------------------------------------------------------------------------------
+# Luồng Đăng ký 2 bước: dữ liệu tạm 10 phút (600s), OTP 5 phút (300s)
+SET reg-data:demo@vietfilm.vn '{"Username":"demo2","Email":"demo@vietfilm.vn","FullName":"Demo"}' EX 600
+SET reg-otp:demo@vietfilm.vn 654321 EX 300
+GET reg-otp:demo@vietfilm.vn
+TTL reg-otp:demo@vietfilm.vn
+DEL reg-otp:demo@vietfilm.vn reg-data:demo@vietfilm.vn
+
+# Luồng Quên mật khẩu 3 bước: OTP 5 phút -> Reset token 10 phút -> tiêu thụ 1 lần bằng GETDEL
 SET otp:demo@vietfilm.vn 582914 EX 300
-TTL otp:demo@vietfilm.vn
 GET otp:demo@vietfilm.vn
+DEL otp:demo@vietfilm.vn
+SET reset-token:demo-token-abc123 demo@vietfilm.vn EX 600
+# Tiêu thụ token nguyên tử (trả email và xóa key ngay lập tức, gọi lần 2 trả nil)
+GETDEL reset-token:demo-token-abc123
+GETDEL reset-token:demo-token-abc123
+
+# ------------------------------------------------------------------------------
+# PHẦN 7: NHÓM 6 - RATE LIMITING & COOLDOWN CHỐNG BRUTE-FORCE (INCR + EXPIRE)
+# (AuthController -> otp-cooldown, otp-attempts, login-attempts)
+# ------------------------------------------------------------------------------
+# Cooldown chống spam gửi lại OTP (60 giây)
 SET otp-cooldown:forgot:demo@vietfilm.vn 1 EX 60
+TTL otp-cooldown:forgot:demo@vietfilm.vn
+DEL otp-cooldown:forgot:demo@vietfilm.vn
+
+# Đếm số lần nhập sai OTP (tối đa 5 lần / 5 phút)
 INCR otp-attempts:forgot:demo@vietfilm.vn
 EXPIRE otp-attempts:forgot:demo@vietfilm.vn 300
-SET reset-token:f8a7b9c1d2e3 demo@vietfilm.vn EX 600
-GETDEL reset-token:f8a7b9c1d2e3
+GET otp-attempts:forgot:demo@vietfilm.vn
+DEL otp-attempts:forgot:demo@vietfilm.vn
 
-# Nhóm 4: Xác thực OTP Đăng ký tài khoản & Dữ liệu đăng ký tạm thời (TTL 5 phút / 10 phút)
-SET reg-otp:newuser@vietfilm.vn 654321 EX 300
-GET reg-otp:newuser@vietfilm.vn
-SET reg-data:newuser@vietfilm.vn '{"Username":"newuser","Email":"newuser@vietfilm.vn","FullName":"Nguyễn Văn A","PasswordHash":"..."}' EX 600
-GET reg-data:newuser@vietfilm.vn
-DEL reg-otp:newuser@vietfilm.vn
-DEL reg-data:newuser@vietfilm.vn
+# Đếm số lần sai mật khẩu đăng nhập (tối đa 10 lần / 15 phút)
+INCR login-attempts:demo-test
+EXPIRE login-attempts:demo-test 900
+GET login-attempts:demo-test
+DEL login-attempts:demo-test
 
-# Nhóm 5: Rate limiting đăng nhập (TTL 15 phút)
-INCR login-attempts:demo
-EXPIRE login-attempts:demo 900
-GET login-attempts:demo
+# ------------------------------------------------------------------------------
+# PHẦN 8: SAO LƯU BỀN VỮNG (PERSISTENCE / SNAPSHOT)
+# ------------------------------------------------------------------------------
+LASTSAVE
+# SAVE       (chụp đồng bộ ra /data/dump.rdb - dùng trong scripts/backup.ps1)
+# BGSAVE     (chụp nền bất đồng bộ)

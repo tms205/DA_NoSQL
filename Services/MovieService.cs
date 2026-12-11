@@ -22,24 +22,51 @@ public sealed class MovieService(MongoContext db, GraphService graph, CacheServi
     {
         page = Math.Max(1, page);
         const int limit = 12;
+        var hasQuery = !string.IsNullOrWhiteSpace(q);
+        var useTextSearch = hasQuery && string.Equals(sort, "relevance", StringComparison.OrdinalIgnoreCase);
+
         var filter = Builders<Movie>.Filter.Eq(x => x.Published, true);
-        if (!string.IsNullOrWhiteSpace(q))
+        if (hasQuery)
         {
-            var regex = new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(q.Trim()), "i");
-            filter &= Builders<Movie>.Filter.Or(
-                Builders<Movie>.Filter.Regex(x => x.Title, regex),
-                Builders<Movie>.Filter.Regex(x => x.Director, regex),
-                Builders<Movie>.Filter.Regex("cast.name", regex));
+            if (useTextSearch)
+            {
+                filter &= Builders<Movie>.Filter.Text(q!.Trim());
+            }
+            else
+            {
+                var regex = new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(q!.Trim()), "i");
+                filter &= Builders<Movie>.Filter.Or(
+                    Builders<Movie>.Filter.Regex(x => x.Title, regex),
+                    Builders<Movie>.Filter.Regex(x => x.Director, regex),
+                    Builders<Movie>.Filter.Regex("cast.name", regex));
+            }
         }
         if (!string.IsNullOrWhiteSpace(genre)) filter &= Builders<Movie>.Filter.AnyEq(x => x.Genres, genre);
         if (year.HasValue) filter &= Builders<Movie>.Filter.Eq(x => x.ReleaseYear, year.Value);
+
         var ordering = sort switch
         {
+            "relevance" when useTextSearch => Builders<Movie>.Sort.MetaTextScore("textScore"),
             "rating" => Builders<Movie>.Sort.Descending(x => x.AverageRating).Descending(x => x.ReviewCount),
             "views" => Builders<Movie>.Sort.Descending(x => x.ViewCount),
             _ => Builders<Movie>.Sort.Descending(x => x.CreatedAt)
         };
-        var itemsTask = db.Movies.Find(filter).Sort(ordering).Skip((page - 1) * limit).Limit(limit).ToListAsync();
+
+        Task<List<Movie>> itemsTask = useTextSearch
+            ? db.Movies.Aggregate()
+                .Match(filter)
+                .AppendStage<BsonDocument>(new BsonDocument("$addFields", new BsonDocument("textScore", new BsonDocument("$meta", "textScore"))))
+                .Sort(new BsonDocument("textScore", -1))
+                .Skip((page - 1) * limit)
+                .Limit(limit)
+                .Project<Movie>(new BsonDocument("textScore", 0))
+                .ToListAsync()
+            : db.Movies.Find(filter)
+                .Sort(ordering)
+                .Skip((page - 1) * limit)
+                .Limit(limit)
+                .ToListAsync();
+
         var totalTask = db.Movies.CountDocumentsAsync(filter);
         var genreTask = db.Movies.Distinct<string>("genres", Builders<Movie>.Filter.Eq(x => x.Published, true)).ToListAsync();
         var searchesTask = cache.GetRecentSearchesAsync(userId);
@@ -77,28 +104,16 @@ public sealed class MovieService(MongoContext db, GraphService graph, CacheServi
             userReviewTask = db.Reviews.Find(x => x.MovieId == movieOid && x.UserId == uid).FirstOrDefaultAsync()!;
         }
 
-        // Read/populate Redis cache:movie:{id} for Neo4j graph related movies
-        MovieDetailPublicCache? cachedDetail = null;
-        try { cachedDetail = await cache.GetAsync<MovieDetailPublicCache>($"cache:movie:{movie.Id}"); }
-        catch { /* Fallback directly to Neo4j if Redis is unavailable */ }
-
-        List<(string MovieId, string Reason)> graphRecs;
-        if (cachedDetail is not null)
+        // Single-flight Cache-Aside (anti-stampede) on Redis cache:movie:{id} with Hash hit/miss telemetry.
+        var cachedDetail = await cache.GetOrCreateAsync($"cache:movie:{movie.Id}", TimeSpan.FromMinutes(3), async () =>
         {
-            graphRecs = cachedDetail.Related.Select(x => (x.MovieId, x.Reason)).ToList();
-        }
-        else
-        {
-            graphRecs = await graph.GetRelatedMoviesViaGraphAsync(movie.Id, 4);
-            try
+            var related = await graph.GetRelatedMoviesViaGraphAsync(movie.Id, 4);
+            return new MovieDetailPublicCache
             {
-                await cache.SetAsync($"cache:movie:{movie.Id}", new MovieDetailPublicCache
-                {
-                    Related = graphRecs.Select(x => new MovieDetailCacheItem { MovieId = x.MovieId, Reason = x.Reason }).ToList()
-                }, TimeSpan.FromMinutes(3));
-            }
-            catch { /* Ignore cache write failure */ }
-        }
+                Related = related.Select(x => new MovieDetailCacheItem { MovieId = x.MovieId, Reason = x.Reason }).ToList()
+            };
+        });
+        var graphRecs = cachedDetail.Related.Select(x => (x.MovieId, x.Reason)).ToList();
 
         await Task.WhenAll(reviewsTask, dailyViewsTask, favoriteTask, userReviewTask);
 
@@ -168,6 +183,89 @@ public sealed class MovieService(MongoContext db, GraphService graph, CacheServi
 
         var docs = await db.Movies.Aggregate<BsonDocument>(pipeline).ToListAsync();
         return docs.Select(d => (d["_id"].AsString, d["count"].ToInt32())).ToList();
+    }
+
+    public async Task<List<(int Stars, int Count)>> GetRatingDistributionAsync()
+    {
+        var pipeline = new[]
+        {
+            new BsonDocument("$match", new BsonDocument("status", "approved")),
+            new BsonDocument("$group", new BsonDocument
+            {
+                { "_id", "$rating" },
+                { "count", new BsonDocument("$sum", 1) }
+            }),
+            new BsonDocument("$sort", new BsonDocument("_id", -1))
+        };
+
+        var docs = await db.Reviews.Aggregate<BsonDocument>(pipeline).ToListAsync();
+        var map = docs.ToDictionary(d => d["_id"].ToInt32(), d => d["count"].ToInt32());
+        return new[] { 5, 4, 3, 2, 1 }.Select(s => (s, map.GetValueOrDefault(s, 0))).ToList();
+    }
+
+    public async Task<(List<ReviewDisplay> Items, long Total)> GetAdminReviewsViaLookupAsync(string? status, int page = 1, int pageSize = 20)
+    {
+        page = Math.Max(1, page);
+        var matchDoc = string.IsNullOrWhiteSpace(status) || status is not ("pending" or "approved" or "hidden")
+            ? new BsonDocument()
+            : new BsonDocument("status", status);
+
+        var pipeline = new[]
+        {
+            new BsonDocument("$match", matchDoc),
+            new BsonDocument("$facet", new BsonDocument
+            {
+                { "total", new BsonArray { new BsonDocument("$count", "count") } },
+                { "items", new BsonArray
+                    {
+                        new BsonDocument("$sort", new BsonDocument("createdAt", -1)),
+                        new BsonDocument("$skip", (page - 1) * pageSize),
+                        new BsonDocument("$limit", pageSize),
+                        new BsonDocument("$lookup", new BsonDocument
+                        {
+                            { "from", "users" },
+                            { "localField", "userId" },
+                            { "foreignField", "_id" },
+                            { "as", "userDoc" }
+                        }),
+                        new BsonDocument("$lookup", new BsonDocument
+                        {
+                            { "from", "movies" },
+                            { "localField", "movieId" },
+                            { "foreignField", "_id" },
+                            { "as", "movieDoc" }
+                        }),
+                        new BsonDocument("$unwind", new BsonDocument { { "path", "$userDoc" }, { "preserveNullAndEmptyArrays", true } }),
+                        new BsonDocument("$unwind", new BsonDocument { { "path", "$movieDoc" }, { "preserveNullAndEmptyArrays", true } })
+                    }
+                }
+            })
+        };
+
+        var facetResult = await db.Reviews.Aggregate<BsonDocument>(pipeline).FirstOrDefaultAsync();
+        if (facetResult is null) return ([], 0);
+
+        var totalArr = facetResult["total"].AsBsonArray;
+        var total = totalArr.Count > 0 ? totalArr[0]["count"].ToInt64() : 0;
+
+        var items = new List<ReviewDisplay>();
+        foreach (var doc in facetResult["items"].AsBsonArray.OfType<BsonDocument>())
+        {
+            User? user = null;
+            if (doc.TryGetValue("userDoc", out var uVal) && uVal.IsBsonDocument)
+            {
+                user = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<User>(uVal.AsBsonDocument);
+            }
+            Movie? movie = null;
+            if (doc.TryGetValue("movieDoc", out var mVal) && mVal.IsBsonDocument)
+            {
+                movie = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<Movie>(mVal.AsBsonDocument);
+            }
+            var review = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<Review>(doc);
+            items.Add(new ReviewDisplay { Review = review, User = user, Movie = movie });
+        }
+
+        return (items, total);
     }
 
     public async Task<List<Movie>> RecommendationsAsync(string? userId)

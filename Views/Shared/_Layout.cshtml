@@ -11,7 +11,7 @@
   <header class="site-header">
     <a class="brand" href="/"><span>V</span>VietFilm</a>
     <nav class="desktop-nav">
-      <a href="/">Trang chủ</a><a href="/phim">Kho phim</a>
+      <a href="/">Trang chủ</a><a href="/phim">Kho phim</a><a href="/kham-pha-do-thi">Đồ thị điện ảnh</a>
       @if (User.IsInRole("admin")) { <a href="/admin">Quản trị</a> }
     </nav>
     <div class="header-actions">
@@ -25,7 +25,7 @@
     </div>
     <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Mở menu">☰</button>
     <nav class="mobile-menu" id="mobile-menu" aria-hidden="true">
-      <a href="/">Trang chủ</a><a href="/phim">Kho phim</a>
+      <a href="/">Trang chủ</a><a href="/phim">Kho phim</a><a href="/kham-pha-do-thi">Đồ thị điện ảnh</a>
       @if (User.IsInRole("admin")) { <a href="/admin">Quản trị</a> }
       @if (User.Identity?.IsAuthenticated == true)
       {

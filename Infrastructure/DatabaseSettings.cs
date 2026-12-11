@@ -12,5 +12,5 @@ public sealed class DatabaseSettings
     public string Neo4jUser { get; set; } = "neo4j";
     public string Neo4jPassword { get; set; } = "change-me-neo4j";
     public string AdminEmail { get; set; } = "admin@vietfilm.vn";
-    public string AdminPassword { get; set; } = "Admin@123";
+    public string AdminPassword { get; set; } = "12345678";
 }

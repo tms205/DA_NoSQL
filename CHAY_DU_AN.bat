@@ -25,7 +25,7 @@ echo [THANH CONG] He thong da khoi dong thanh cong!
 echo.
 echo - Trang web:      http://localhost:3000
 echo - Tai khoan Admin: admin (hoac admin@vietfilm.vn)
-echo - Mat khau Admin:  Admin@123
+echo - Mat khau Admin:  12345678
 echo - Quan ly du lieu: http://localhost:3000/admin/du-lieu
 echo - Giam sat NoSQL:  http://localhost:3000/admin/he-thong
 echo ===================================================
