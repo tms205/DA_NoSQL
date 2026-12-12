@@ -37,7 +37,12 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
 builder.Services.AddSingleton<IDriver>(sp =>
 {
     var settings = sp.GetRequiredService<IOptions<DatabaseSettings>>().Value;
-    return GraphDatabase.Driver(settings.Neo4jUri, AuthTokens.Basic(settings.Neo4jUser, settings.Neo4jPassword));
+    // Fail fast when Neo4j is down: the driver's default 30s retry window would stall every page
+    // that touches the graph, even though callers already degrade gracefully on errors.
+    return GraphDatabase.Driver(settings.Neo4jUri, AuthTokens.Basic(settings.Neo4jUser, settings.Neo4jPassword), o => o
+        .WithConnectionTimeout(TimeSpan.FromSeconds(1))
+        .WithConnectionAcquisitionTimeout(TimeSpan.FromSeconds(1.5))
+        .WithMaxTransactionRetryTime(TimeSpan.FromSeconds(1)));
 });
 builder.Services.AddSingleton<CassandraContext>();
 builder.Services.AddScoped<MovieService>();
@@ -46,7 +51,11 @@ builder.Services.AddScoped<GraphService>();
 builder.Services.AddScoped<ActivityService>();
 builder.Services.AddScoped<EmailService>();
 builder.Services.AddScoped<BackupService>();
+builder.Services.AddScoped<BenchmarkService>();
+builder.Services.AddSingleton<NotificationHub>();
+builder.Services.AddSingleton<NotificationService>();
 builder.Services.AddHostedService<DatabaseInitializer>();
+builder.Services.AddHostedService<NotificationSubscriber>();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>

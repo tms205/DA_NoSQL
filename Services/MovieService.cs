@@ -18,6 +18,28 @@ public sealed class MovieService(MongoContext db, GraphService graph, CacheServi
         return Builders<Movie>.Filter.In("_id", objectIds) & Builders<Movie>.Filter.Eq(x => x.Published, true);
     }
 
+    public const string HomeCacheKey = "cache:home";
+    public static string MovieCacheKey(string movieId) => $"cache:movie:{movieId}";
+
+    /// <summary>Dữ liệu công khai của trang chủ đọc thẳng từ MongoDB (nguồn cho cache:home).</summary>
+    public async Task<HomePublicCache> LoadHomePublicAsync()
+    {
+        var featuredTask = db.Movies.Find(x => x.Published).SortByDescending(x => x.AverageRating).ThenByDescending(x => x.ReviewCount).Limit(5).ToListAsync();
+        var latestTask = db.Movies.Find(x => x.Published).SortByDescending(x => x.CreatedAt).Limit(8).ToListAsync();
+        await Task.WhenAll(featuredTask, latestTask);
+        return new HomePublicCache { Featured = featuredTask.Result, Latest = latestTask.Result };
+    }
+
+    /// <summary>Gợi ý liên quan của một phim đọc thẳng từ Neo4j (nguồn cho cache:movie:{id}).</summary>
+    public async Task<MovieDetailPublicCache> LoadMovieRelatedAsync(string movieId)
+    {
+        var related = await graph.GetRelatedMoviesViaGraphAsync(movieId, 4);
+        return new MovieDetailPublicCache
+        {
+            Related = related.Select(x => new MovieDetailCacheItem { MovieId = x.MovieId, Reason = x.Reason }).ToList()
+        };
+    }
+
     public async Task<MovieListViewModel> ListAsync(string? q, string? genre, int? year, string? sort, int page = 1, string? userId = null)
     {
         page = Math.Max(1, page);
@@ -105,14 +127,10 @@ public sealed class MovieService(MongoContext db, GraphService graph, CacheServi
         }
 
         // Single-flight Cache-Aside (anti-stampede) on Redis cache:movie:{id} with Hash hit/miss telemetry.
-        var cachedDetail = await cache.GetOrCreateAsync($"cache:movie:{movie.Id}", TimeSpan.FromMinutes(3), async () =>
-        {
-            var related = await graph.GetRelatedMoviesViaGraphAsync(movie.Id, 4);
-            return new MovieDetailPublicCache
-            {
-                Related = related.Select(x => new MovieDetailCacheItem { MovieId = x.MovieId, Reason = x.Reason }).ToList()
-            };
-        });
+        // An empty list usually means Neo4j is unavailable: do not pin it in Redis for 3 minutes,
+        // so recommendations come back as soon as the graph database is up again.
+        var cachedDetail = await cache.GetOrCreateAsync(MovieCacheKey(movie.Id), TimeSpan.FromMinutes(3),
+            () => LoadMovieRelatedAsync(movie.Id), shouldCache: x => x.Related.Count > 0);
         var graphRecs = cachedDetail.Related.Select(x => (x.MovieId, x.Reason)).ToList();
 
         await Task.WhenAll(reviewsTask, dailyViewsTask, favoriteTask, userReviewTask);

@@ -24,6 +24,34 @@ if (menuButton && mobileMenu) {
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeMenu(); });
 }
 
+// Realtime notifications: Redis Pub/Sub on the server, Server-Sent Events in the browser.
+if (window.EventSource) {
+  const box = document.createElement('div');
+  box.className = 'rt-toasts';
+  box.setAttribute('aria-live', 'polite');
+  document.body.appendChild(box);
+
+  const showToast = (n) => {
+    const toast = document.createElement('a');
+    toast.className = `rt-toast ${n.kind || 'info'}`;
+    if (n.url) toast.href = n.url;
+    const title = document.createElement('strong');
+    title.textContent = n.title || 'Thông báo';
+    const message = document.createElement('p');
+    message.textContent = n.message || '';
+    const source = document.createElement('small');
+    source.textContent = 'REALTIME • REDIS PUB/SUB';
+    toast.append(title, message, source);
+    box.prepend(toast);
+    setTimeout(() => { toast.classList.add('fade'); setTimeout(() => toast.remove(), 450); }, 8000);
+  };
+
+  const stream = new EventSource('/thong-bao/stream');
+  stream.onmessage = (event) => {
+    try { showToast(JSON.parse(event.data)); } catch { /* ignore malformed event */ }
+  };
+}
+
 document.querySelectorAll('img[data-fallback]').forEach((image) => image.addEventListener('error', () => {
   if (image.src.endsWith(image.dataset.fallback)) return;
   image.src = image.dataset.fallback;

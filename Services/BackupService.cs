@@ -437,18 +437,16 @@ public sealed class BackupService(MongoContext db, MovieService movieService, Gr
             await db.Reviews.InsertManyAsync(validReviews, new InsertManyOptions { IsOrdered = true });
         }
 
-        // 2. Restore users if present in v1.1 snapshot (while guaranteeing admin accounts remain intact).
-        List<User> currentUsers;
-        if (validUsers.Count > 0 && validUsers.Any(u => u.Role == "admin"))
-        {
-            await db.Users.DeleteManyAsync(Builders<User>.Filter.Empty);
-            await db.Users.InsertManyAsync(validUsers, new InsertManyOptions { IsOrdered = true });
-            currentUsers = validUsers;
-        }
-        else
-        {
-            currentUsers = await db.Users.Find(Builders<User>.Filter.Empty).ToListAsync();
-        }
+        // 2. Users are MERGED, never wiped: accounts created after the snapshot keep existing, and existing
+        //    accounts keep their current password/status. Only accounts missing from MongoDB are re-inserted.
+        await MergeMissingUsersAsync(validUsers);
+
+        // Favorites pointing to movies that no longer exist after the restore are removed.
+        var restoredMovieIds = new BsonArray(validMovies.Select(m => ObjectId.Parse(m.Id)));
+        await db.Users.UpdateManyAsync(
+            Builders<User>.Filter.Empty,
+            new BsonDocument("$pull", new BsonDocument("favoriteMovieIds", new BsonDocument("$nin", restoredMovieIds))));
+        var currentUsers = await db.Users.Find(Builders<User>.Filter.Empty).ToListAsync();
 
         // 3. Rebuild Neo4j graph cleanly (removes stale movies and restores LIKES & approved RATED edges).
         try
@@ -474,6 +472,28 @@ public sealed class BackupService(MongoContext db, MovieService movieService, Gr
         logger.LogInformation("Đã khôi phục thành công bản sao lưu NoSQL: {FileName}", safeFileName);
         return true;
     }
+
+    private async Task<int> MergeMissingUsersAsync(List<User> snapshotUsers)
+    {
+        if (snapshotUsers.Count == 0) return 0;
+        var existing = await db.Users.Find(Builders<User>.Filter.Empty)
+            .Project(x => new { x.Id, x.Email, x.Username })
+            .ToListAsync();
+        var ids = existing.Select(x => x.Id).ToHashSet();
+        var emails = existing.Select(x => x.Email).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var usernames = existing.Select(x => x.Username).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var missing = SelectMissingUsers(snapshotUsers, ids, emails, usernames);
+        if (missing.Count > 0)
+        {
+            await db.Users.InsertManyAsync(missing, new InsertManyOptions { IsOrdered = false });
+        }
+        return missing.Count;
+    }
+
+    /// <summary>Snapshot users whose id, email and username are all absent from the live database.</summary>
+    public static List<User> SelectMissingUsers(IEnumerable<User> snapshotUsers, ISet<string> ids, ISet<string> emails, ISet<string> usernames) =>
+        snapshotUsers.Where(u => !ids.Contains(u.Id) && !emails.Contains(u.Email) && !usernames.Contains(u.Username)).ToList();
 
     public string? GetBackupFilePath(string fileName)
     {

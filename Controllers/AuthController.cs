@@ -15,6 +15,7 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
 {
     private const int MaxOtpAttempts = 5;
     private const int MaxLoginAttempts = 10;
+    public const string ForgotPasswordSentMessage = "Nếu email này đã đăng ký, mã OTP khôi phục đã được gửi tới hộp thư (kiểm tra cả thư mục Spam).";
 
     [HttpGet("dang-nhap")]
     public IActionResult Login(string? returnUrl = null)
@@ -235,8 +236,10 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
         var user = await db.Users.Find(x => x.Email == email).FirstOrDefaultAsync();
         if (user is null)
         {
-            ModelState.AddModelError("Email", "Email này chưa được đăng ký trong hệ thống.");
-            return View(input);
+            // Same response as a real account so the form cannot be used to discover registered emails.
+            TempData["FlashType"] = "success";
+            TempData["FlashMessage"] = ForgotPasswordSentMessage;
+            return Redirect($"/xac-thuc-otp?email={Uri.EscapeDataString(email)}");
         }
 
         var cooldown = await cache.GetOtpCooldownRemainingSecondsAsync("forgot", email);
@@ -254,7 +257,7 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
             await emailService.SendOtpEmailAsync(email, otp);
             await cache.SetOtpCooldownAsync("forgot", email, TimeSpan.FromSeconds(60));
             TempData["FlashType"] = "success";
-            TempData["FlashMessage"] = $"Mã xác thực OTP đã được gửi đến email {email}. Vui lòng kiểm tra hộp thư đến (hoặc thư mục Spam).";
+            TempData["FlashMessage"] = ForgotPasswordSentMessage;
             return Redirect($"/xac-thuc-otp?email={Uri.EscapeDataString(email)}");
         }
         catch (Exception ex)
@@ -282,9 +285,9 @@ public sealed class AuthController(MongoContext db, ActivityService activity, Ca
         var user = await db.Users.Find(x => x.Email == cleanEmail).FirstOrDefaultAsync();
         if (user is null)
         {
-            TempData["FlashType"] = "danger";
-            TempData["FlashMessage"] = "Email này chưa được đăng ký trong hệ thống.";
-            return Redirect("/quen-mat-khau");
+            TempData["FlashType"] = "success";
+            TempData["FlashMessage"] = ForgotPasswordSentMessage;
+            return Redirect($"/xac-thuc-otp?email={Uri.EscapeDataString(cleanEmail)}");
         }
 
         var cooldown = await cache.GetOtpCooldownRemainingSecondsAsync("forgot", cleanEmail);

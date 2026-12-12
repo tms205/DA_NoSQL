@@ -22,6 +22,8 @@ public sealed class AdminController(
     CacheService cache,
     ActivityService activity,
     BackupService backup,
+    NotificationService notifications,
+    BenchmarkService benchmark,
     ILogger<AdminController> logger) : Controller
 {
     [HttpGet("")]
@@ -103,6 +105,16 @@ public sealed class AdminController(
             SafeAsync(() => cache.InvalidateHomeAsync()),
             activity.LogAsync(User.FindFirst("id")!.Value, "CREATE_MOVIE", movie.Id)
         );
+        if (movie.Published)
+        {
+            await notifications.PublishAsync(new NotificationMessage
+            {
+                Kind = "info",
+                Title = "Phim mới trên VietFilm",
+                Message = $"\"{movie.Title}\" ({movie.ReleaseYear}) vừa được thêm vào kho phim.",
+                Url = $"/phim/{movie.Slug}"
+            });
+        }
         Flash("Đã thêm phim mới thành công.");
         return Redirect("/admin/phim");
     }
@@ -241,7 +253,36 @@ public sealed class AdminController(
         var moderatedBy = ObjectId.TryParse(adminId, out var parsedAdminId) ? parsedAdminId : (ObjectId?)null;
         var update = Builders<Review>.Update.Set(x => x.Status, status).Set(x => x.ModeratedBy, moderatedBy).Set(x => x.ModeratedAt, DateTime.UtcNow);
         var review = await db.Reviews.FindOneAndUpdateAsync(x => x.Id == id, update, new FindOneAndUpdateOptions<Review> { ReturnDocument = ReturnDocument.After });
-        if (review is not null) await movies.RecalculateRatingAsync(review.MovieId);
+        if (review is not null)
+        {
+            await movies.RecalculateRatingAsync(review.MovieId);
+            var reviewerId = review.UserId.ToString();
+            var movieId = review.MovieId.ToString();
+            // Only approved reviews exist as RATED edges in Neo4j (same rule as BackupService restore).
+            await SafeAsync(() => status == "approved"
+                ? graph.RecordPreferenceAsync(reviewerId, movieId, "RATED", review.Rating)
+                : graph.RemoveRatingAsync(reviewerId, movieId));
+            await activity.LogAsync(adminId, status == "approved" ? "APPROVE_REVIEW" : status == "hidden" ? "HIDE_REVIEW" : "PENDING_REVIEW", movieId, new { reviewId = review.Id, reviewerId });
+
+            var movie = await db.Movies.Find(x => x.Id == movieId).Project(x => new { x.Title, x.Slug }).FirstOrDefaultAsync();
+            if (movie is not null)
+            {
+                var (title, message) = status switch
+                {
+                    "approved" => ("Đánh giá đã được duyệt", $"Đánh giá {review.Rating}★ của bạn cho phim \"{movie.Title}\" đã hiển thị công khai."),
+                    "hidden" => ("Đánh giá đã bị ẩn", $"Đánh giá của bạn cho phim \"{movie.Title}\" đã bị quản trị viên ẩn."),
+                    _ => ("Đánh giá chuyển về chờ duyệt", $"Đánh giá của bạn cho phim \"{movie.Title}\" đang chờ duyệt lại.")
+                };
+                await notifications.PublishAsync(new NotificationMessage
+                {
+                    TargetUserId = reviewerId,
+                    Kind = status == "approved" ? "success" : "warning",
+                    Title = title,
+                    Message = message,
+                    Url = $"/phim/{movie.Slug}"
+                });
+            }
+        }
         Flash("Đã cập nhật trạng thái đánh giá.");
         return Redirect("/admin/danh-gia");
     }
@@ -519,6 +560,31 @@ public sealed class AdminController(
         ViewBag.KnownActions = ActivityService.KnownActions;
 
         return View();
+    }
+
+    [HttpGet("hieu-nang")]
+    public async Task<IActionResult> Benchmark(int? n = null)
+    {
+        var model = n.HasValue
+            ? await benchmark.RunAsync(n.Value)
+            : new BenchmarkPageModel { SyntheticCount = await benchmark.GetSyntheticCountAsync(), Iterations = 50 };
+        return View(model);
+    }
+
+    [HttpPost("hieu-nang/sinh-du-lieu")]
+    public async Task<IActionResult> SeedBenchmark()
+    {
+        try
+        {
+            var count = await benchmark.SeedSyntheticAsync();
+            Flash($"Đã sinh {count:N0} bản ghi vào collection {BenchmarkService.SyntheticCollection} kèm index {{published:1, viewCount:-1}}.");
+        }
+        catch (Exception ex)
+        {
+            TempData["FlashType"] = "danger";
+            TempData["FlashMessage"] = $"Không sinh được dữ liệu thử nghiệm: {ex.Message}";
+        }
+        return Redirect("/admin/hieu-nang");
     }
 
     [HttpPost("he-thong/xoa-cache")]

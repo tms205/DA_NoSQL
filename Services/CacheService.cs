@@ -34,7 +34,9 @@ public sealed class CacheService(IConnectionMultiplexer redis)
         _db.StringSetAsync(key, JsonSerializer.Serialize(value), ttl);
 
     // Cache-Aside with per-key single-flight lock (anti-cache stampede) + Redis Hash hit/miss telemetry.
-    public async Task<T> GetOrCreateAsync<T>(string key, TimeSpan ttl, Func<Task<T>> factory) where T : class
+    // shouldCache lets callers skip caching a result that may only reflect a failing origin
+    // (for example an empty recommendation list while Neo4j is down).
+    public async Task<T> GetOrCreateAsync<T>(string key, TimeSpan ttl, Func<Task<T>> factory, Func<T, bool>? shouldCache = null) where T : class
     {
         try
         {
@@ -70,8 +72,11 @@ public sealed class CacheService(IConnectionMultiplexer redis)
 
             await SafeRecordMetricAsync("misses");
             var created = await factory();
-            try { await SetAsync(key, created, ttl); }
-            catch { /* Ignore cache write failure */ }
+            if (shouldCache is null || shouldCache(created))
+            {
+                try { await SetAsync(key, created, ttl); }
+                catch { /* Ignore cache write failure */ }
+            }
             return created;
         }
         finally
@@ -108,6 +113,22 @@ public sealed class CacheService(IConnectionMultiplexer redis)
     }
 
     public Task RecordMovieViewAsync(string movieId) => _db.SortedSetIncrementAsync("leaderboard:movies", movieId, 1);
+
+    /// <summary>
+    /// Chống spam lượt xem: SET viewed:{movieId}:{viewer} NX EX window. Trả về true nếu đây là lượt xem mới
+    /// trong khung thời gian. Redis lỗi thì vẫn tính lượt xem để không mất dữ liệu.
+    /// </summary>
+    public async Task<bool> TryMarkViewAsync(string movieId, string viewerKey, TimeSpan window)
+    {
+        try
+        {
+            return await _db.StringSetAsync($"viewed:{movieId}:{viewerKey}", "1", window, When.NotExists);
+        }
+        catch
+        {
+            return true;
+        }
+    }
 
     public async Task RememberSearchAsync(string? userId, string term)
     {

@@ -47,11 +47,29 @@ public sealed class MoviesController(MongoContext db, MovieService movies, Cache
     {
         var model = await movies.DetailAsync(slug, User.FindFirst("id")?.Value);
         if (model is null) return NotFoundView("Phim không tồn tại hoặc chưa được công bố.");
-        await db.Movies.UpdateOneAsync(x => x.Id == model.Movie.Id, Builders<Movie>.Update.Inc(x => x.ViewCount, 1));
-        await SafeAsync(() => cache.RecordMovieViewAsync(model.Movie.Id));
-        await activity.LogMovieViewAsync(User.FindFirst("id")?.Value, model.Movie.Id);
-        if (User.Identity?.IsAuthenticated == true) await SafeAsync(() => graph.RecordPreferenceAsync(User.FindFirst("id")!.Value, model.Movie.Id, "VIEWED"));
+
+        // Admin previews are not audience views. Each viewer counts once per movie per ViewWindow (F5 spam ignored).
+        if (!User.IsInRole("admin") && await cache.TryMarkViewAsync(model.Movie.Id, GetViewerKey(), ViewWindow))
+        {
+            await db.Movies.UpdateOneAsync(x => x.Id == model.Movie.Id, Builders<Movie>.Update.Inc(x => x.ViewCount, 1));
+            await SafeAsync(() => cache.RecordMovieViewAsync(model.Movie.Id));
+            await activity.LogMovieViewAsync(User.FindFirst("id")?.Value, model.Movie.Id);
+            if (User.Identity?.IsAuthenticated == true) await SafeAsync(() => graph.RecordPreferenceAsync(User.FindFirst("id")!.Value, model.Movie.Id, "VIEWED"));
+        }
         return View(model);
+    }
+
+    public static readonly TimeSpan ViewWindow = TimeSpan.FromMinutes(30);
+    private const string VisitorCookie = "VietFilm.Visitor";
+
+    private string GetViewerKey()
+    {
+        var userId = User.FindFirst("id")?.Value;
+        if (!string.IsNullOrWhiteSpace(userId)) return $"u:{userId}";
+        if (Request.Cookies.TryGetValue(VisitorCookie, out var visitor) && Guid.TryParseExact(visitor, "N", out _)) return $"v:{visitor}";
+        visitor = Guid.NewGuid().ToString("N");
+        Response.Cookies.Append(VisitorCookie, visitor, new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Lax, MaxAge = TimeSpan.FromDays(365), IsEssential = true });
+        return $"v:{visitor}";
     }
 
     [Authorize, HttpPost("phim/{id}/yeu-thich")]
@@ -89,7 +107,9 @@ public sealed class MoviesController(MongoContext db, MovieService movies, Cache
         await db.Reviews.UpdateOneAsync(x => x.MovieId == movieId && x.UserId == userId, update, new UpdateOptions { IsUpsert = true });
         await movies.RecalculateRatingAsync(movieId);
         await activity.LogAsync(userId.ToString(), "SUBMIT_REVIEW", id, new { rating });
-        await SafeAsync(() => graph.RecordPreferenceAsync(userId.ToString(), id, "RATED", rating));
+        // Review returns to "pending" on every submit/edit: drop any old RATED edge so unapproved content
+        // never feeds Neo4j recommendations. The edge is (re)created only when an admin approves it.
+        await SafeAsync(() => graph.RemoveRatingAsync(userId.ToString(), id));
         TempData["FlashType"] = "success"; TempData["FlashMessage"] = "Đánh giá đã gửi và đang chờ quản trị viên duyệt.";
         return Redirect($"/phim/{movie.Slug}");
     }

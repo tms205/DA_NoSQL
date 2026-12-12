@@ -132,7 +132,7 @@
                     <a href="/admin/du-lieu/tai-ve/@b.FileName" style="color:var(--accent);font-size:13px;font-weight:600">
                       Tải file
                     </a>
-                    <form action="/admin/du-lieu/khoi-phuc" method="post" onsubmit="return confirm('Bạn có chắc chắn muốn khôi phục CSDL từ bản sao lưu này? Dữ liệu hiện tại sẽ được thay thế bằng bản sao lưu.')" style="margin:0">
+                    <form action="/admin/du-lieu/khoi-phuc" method="post" onsubmit="return confirm('Bạn có chắc chắn muốn khôi phục CSDL từ bản sao lưu này? Phim và đánh giá sẽ được thay bằng bản sao lưu; tài khoản người dùng hiện có được giữ nguyên, chỉ bổ sung tài khoản bị mất.')" style="margin:0">
                       @Html.AntiForgeryToken()
                       <input type="hidden" name="fileName" value="@b.FileName" />
                       <button class="link-button danger" style="font-size:13px;font-weight:600">Khôi phục</button>

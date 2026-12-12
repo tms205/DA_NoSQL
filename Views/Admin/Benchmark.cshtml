@@ -1,0 +1,100 @@
+@model VietFilm.Services.BenchmarkPageModel
+@{
+    ViewData["Title"] = "Hiệu năng & Benchmark";
+    static string Ms(double v) => v.ToString(v < 1 ? "0.000" : "0.00");
+}
+
+<div class="admin-shell">
+  <partial name="_Nav" />
+  <section class="admin-content">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Tối ưu hệ thống • Redis cache &amp; MongoDB index</p>
+        <h1>Hiệu năng &amp; Benchmark</h1>
+        <p style="color:var(--muted);font-size:14px;margin:4px 0 0">Đo thời gian phản hồi thật trên CSDL đang chạy. Mỗi kịch bản chạy khởi động 1 lần rồi lặp N lần, lấy trung bình, p50 và p95.</p>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <form action="/admin/hieu-nang/sinh-du-lieu" method="post" style="margin:0" onsubmit="return confirm('Tạo lại collection @VietFilm.Services.BenchmarkService.SyntheticCollection với @VietFilm.Services.BenchmarkService.SyntheticSize.ToString("N0") bản ghi giả lập? Dữ liệu phim thật không bị ảnh hưởng.')">
+          @Html.AntiForgeryToken()
+          <button class="button secondary">Sinh @VietFilm.Services.BenchmarkService.SyntheticSize.ToString("N0") bản ghi thử nghiệm</button>
+        </form>
+        <form action="/admin/hieu-nang" method="get" style="margin:0;display:flex;gap:8px;align-items:center">
+          <label style="margin:0;display:flex;gap:6px;align-items:center;white-space:nowrap">Số lần lặp
+            <select name="n">
+              @foreach (var n in new[] { 20, 50, 100, 200 })
+              {
+                <option value="@n" selected="@(Model.Iterations == n)">@n</option>
+              }
+            </select>
+          </label>
+          <button class="button">▶ Chạy benchmark</button>
+        </form>
+      </div>
+    </div>
+
+    <p style="color:var(--muted);font-size:13px;margin:0 0 20px">
+      Collection giả lập <code>@VietFilm.Services.BenchmarkService.SyntheticCollection</code>: <strong>@Model.SyntheticCount.ToString("N0")</strong> bản ghi.
+      @if (Model.SyntheticCount == 0) { <span>Bấm "Sinh bản ghi thử nghiệm" để thấy rõ khác biệt có/không index trên dữ liệu lớn.</span> }
+    </p>
+
+    @if (!Model.Ran)
+    {
+      <div class="panel"><p style="margin:0">Chưa có kết quả. Chọn số lần lặp rồi bấm <strong>▶ Chạy benchmark</strong>.</p></div>
+    }
+    else
+    {
+      @if (!string.IsNullOrWhiteSpace(Model.Error)) { <div class="panel" style="border-color:var(--accent);margin-bottom:20px">@Model.Error</div> }
+
+      <h2 style="font-size:22px;margin:8px 0 14px">1. Có cache Redis vs không cache</h2>
+      <div class="bench-grid">
+        @foreach (var c in Model.Cache)
+        {
+          var max = Math.Max(0.001, Math.Max(c.WithoutCache.AvgMs, c.WithCache.AvgMs));
+          <div class="panel">
+            <h3 style="margin:0 0 4px;font-size:16px">@c.Name</h3>
+            <p style="margin:0 0 10px;color:var(--muted);font-size:13px">Nguồn gốc: @c.Source · Key: <code>@c.CacheKey</code></p>
+            <div class="bench-bars">
+              <div><span>Không cache</span><i style="width:@((c.WithoutCache.AvgMs / max * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))%"></i><b>@Ms(c.WithoutCache.AvgMs) ms</b></div>
+              <div><span>Có cache Redis</span><i class="fast" style="width:@((c.WithCache.AvgMs / max * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))%"></i><b>@Ms(c.WithCache.AvgMs) ms</b></div>
+            </div>
+            <div style="overflow-x:auto"><table class="bench-table">
+              <tr><th></th><th>Trung bình</th><th>p50</th><th>p95</th></tr>
+              <tr><td>Không cache</td><td>@Ms(c.WithoutCache.AvgMs)</td><td>@Ms(c.WithoutCache.P50Ms)</td><td>@Ms(c.WithoutCache.P95Ms)</td></tr>
+              <tr><td>Có cache</td><td>@Ms(c.WithCache.AvgMs)</td><td>@Ms(c.WithCache.P50Ms)</td><td>@Ms(c.WithCache.P95Ms)</td></tr>
+            </table></div>
+            <p style="margin:10px 0 0;font-weight:700;color:#99e7bb">Nhanh hơn ×@c.SpeedUp</p>
+          </div>
+        }
+      </div>
+
+      <h2 style="font-size:22px;margin:8px 0 14px">2. Có index vs không index (MongoDB explain)</h2>
+      @foreach (var r in Model.Index)
+      {
+        var max = Math.Max(0.001, Math.Max(r.WithIndex.Latency.AvgMs, r.WithoutIndex.Latency.AvgMs));
+        <div class="panel" style="margin-bottom:20px">
+          <h3 style="margin:0 0 4px;font-size:16px">@r.Name</h3>
+          <p style="margin:0 0 10px;color:var(--muted);font-size:13px"><code>@r.Query</code> · @r.DocumentCount.ToString("N0") document</p>
+          <div class="bench-bars">
+            <div><span>Có index</span><i class="fast" style="width:@((r.WithIndex.Latency.AvgMs / max * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))%"></i><b>@Ms(r.WithIndex.Latency.AvgMs) ms</b></div>
+            <div><span>Không index ($natural)</span><i style="width:@((r.WithoutIndex.Latency.AvgMs / max * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))%"></i><b>@Ms(r.WithoutIndex.Latency.AvgMs) ms</b></div>
+          </div>
+          <div style="overflow-x:auto"><table class="bench-table">
+            <tr><th></th><th>Kế hoạch (winningPlan)</th><th>Index</th><th>keysExamined</th><th>docsExamined</th><th>nReturned</th><th>TB / p95 (ms)</th></tr>
+            @foreach (var (label, s) in new[] { ("Có index", r.WithIndex), ("Không index", r.WithoutIndex) })
+            {
+              <tr>
+                <td>@label</td>
+                <td><span class="stage @(s.UsesIndex ? "ixscan" : "collscan")">@(s.UsesIndex ? "IXSCAN" : "COLLSCAN")</span> <code>@s.Stages</code></td>
+                <td><code>@(string.IsNullOrWhiteSpace(s.IndexName) ? "—" : s.IndexName)</code></td>
+                <td>@s.KeysExamined.ToString("N0")</td>
+                <td>@s.DocsExamined.ToString("N0")</td>
+                <td>@s.Returned</td>
+                <td>@Ms(s.Latency.AvgMs) / @Ms(s.Latency.P95Ms)</td>
+              </tr>
+            }
+          </table></div>
+        </div>
+      }
+    }
+  </section>
+</div>
